@@ -1,265 +1,261 @@
-# SplitGrid
+<div align="center">
 
-**Simulated INR · No real funds · Local hackathon prototype**
+<img src="assets/splitgrid-banner.svg" alt="SplitGrid — Money moves once. Even when networks fail." width="100%" />
 
-Double-entry milestone escrow backed by a three-node YugabyteDB YSQL cluster (`RF=3`), a Java 21 / Spring Boot 3.5 modular monolith, and a Next.js 16 TypeScript web interface.
+<br />
 
-`Java 21` · `Spring Boot 3.5.16` · `YugabyteDB 2024.2 (RF=3)` · `Next.js 16.5.3` · `TypeScript` · `Docker Compose`
+![Java 21](https://img.shields.io/badge/Java-21-0A684E?style=flat-square&logo=openjdk&logoColor=white)
+![Spring Boot](https://img.shields.io/badge/Spring_Boot-3.5-0A684E?style=flat-square&logo=springboot&logoColor=white)
+![Next.js](https://img.shields.io/badge/Next.js-16-1E293B?style=flat-square&logo=nextdotjs&logoColor=white)
+![TypeScript](https://img.shields.io/badge/TypeScript-5-1D4ED8?style=flat-square&logo=typescript&logoColor=white)
+![YugabyteDB](https://img.shields.io/badge/YugabyteDB-RF%3D3-1D4ED8?style=flat-square&logo=yugabytedb&logoColor=white)
+![Docker Compose](https://img.shields.io/badge/Docker_Compose-Lab-1E293B?style=flat-square&logo=docker&logoColor=white)
 
----
+**Pay for work only as it's delivered — without trusting a single "Pay Now" click or worrying about double charges when the internet drops.**
 
-## Overview
+[How It Works](#how-it-works) · [Architecture](#system-architecture) · [Quick Start](#quick-start) · [Docs](#documentation)
 
-When two parties transact across discrete deliveries, trust breaks down at two points: **who moves first**, and **what happens when the network drops mid-payment**. SplitGrid solves both by locking the full agreed amount in escrow upfront, gating each release on a short-lived single-use QR handover proof, and executing every ledger write inside a single `ISOLATION_SERIALIZABLE` transaction guarded by actor-scoped idempotency keys.
-
-| Feature | What It Guarantees |
-|---|---|
-| **Escrow-first contracts** | Immutable terms and milestone sums in integer paise; full amount reserved before work starts |
-| **Single-use QR handover proof** | 32 random bytes (`43`-char base64url, stored as SHA-256 only), `120s` TTL, burned atomically on explicit client confirmation |
-| **Crash-safe idempotency** | UUID v4 `Idempotency-Key` scoped per actor; lost replies (`503 UNKNOWN_OUTCOME`) replay the original receipt instead of paying twice |
-| **Scoped dispute freezes** | Disputing a `SUBMITTED` milestone revokes its proof and freezes only that milestone's funds into `DELIVERY` or `GENERAL` triage |
-| **Replicated ledger (`RF=3`)** | Balanced two-entry postings across a three-zone YugabyteDB cluster with continuous `Q1–Q6` reconciliation checks |
+</div>
 
 ---
 
-## Problem vs. Solution
+> [!IMPORTANT]
+> **Local hackathon prototype — Simulated INR only.** No real banks, no real money, and no external payment gateways are connected. All balances and transactions live inside your own local Docker database.
 
-### What breaks without escrow and idempotency
+## What Problem Does SplitGrid Solve?
+
+Imagine a restaurant ordering ₹10,000 of supplies split across 3 deliveries:
+
+1. **Who goes first?** If the client pays upfront, the worker might not deliver. If the worker delivers first, the client might not pay.
+2. **What if the internet drops mid-payment?** The payment goes through, the confirmation never comes back, the client taps **Pay** again — and accidentally pays **twice**.
+3. **What if one batch arrives damaged?** Without per-milestone tracking, one bad delivery freezes the entire deal.
+
+SplitGrid keeps the full amount locked in **escrow** before work starts, releases each milestone only after a **120-second one-time QR handover**, and guarantees every payment goes through **exactly once** — even during timeouts or a database server crash.
+
+### The Double-Charge Problem vs. SplitGrid
 
 ```mermaid
 flowchart LR
-    P1["Client pays batch 2"] --> P2["DB commits debit"]
-    P2 -.->|"HTTP response drops"| P3["Client sees timeout"]
-    P3 --> P4["Client retries payment"]
-    P4 --> P5["Second debit posted"]
-    P5 --> P6["Duplicate charge for one delivery"]
-```
+    classDef bad fill:#31161c,stroke:#f87171,color:#fee2e2,stroke-width:1.5px
+    classDef warn fill:#302310,stroke:#fbbf24,color:#fef3c7,stroke-width:1.5px
 
-### How SplitGrid prevents it
+    P1["Client pays ₹4,000"]:::warn --> P2["Payment succeeds"]:::warn
+    P2 -.->|"Internet drops"| P3["Timeout shown"]:::bad
+    P3 --> P4["Client retries"]:::bad
+    P4 --> P5["Paid twice (₹8,000)"]:::bad
+```
 
 ```mermaid
 flowchart LR
-    S1["Client confirms QR with Key K"] --> S2["Claim Key K + verify proof + post 2 ledger entries"]
-    S2 --> S3["Single serializable commit across RF=3"]
-    S3 -.->|"HTTP reply drops (503 UNKNOWN_OUTCOME)"| S4["UI marks pending and keeps Key K"]
-    S4 --> S5["GET /operations/K or replay with Key K"]
-    S5 --> S6["Original receipt returned (Idempotency-Replayed: true)"]
+    classDef ok fill:#0a2e25,stroke:#34d399,color:#ecfdf5,stroke-width:1.5px
+    classDef info fill:#102542,stroke:#60a5fa,color:#eff6ff,stroke-width:1.5px
+    classDef warn fill:#302310,stroke:#fbbf24,color:#fef3c7,stroke-width:1.5px
+
+    S1["Confirm with Request ID"]:::info --> S2["Saved once in DB"]:::ok
+    S2 -.->|"Internet drops (503)"| S3["Pending — keep same ID"]:::warn
+    S3 --> S4["Retry with same ID"]:::info
+    S4 --> S5["Original receipt returned (₹4,000)"]:::ok
 ```
 
-| Failure Mode | Unguarded Payment Flow | SplitGrid Behavior |
+| Everyday Scenario | Without SplitGrid | With SplitGrid |
 |---|---|---|
-| Worker finishes, client refuses to pay | Unprotected receivable | Full contract value is already locked in escrow |
-| Server crashes mid-commit | Partial balance update or lost state | All-or-nothing `ISOLATION_SERIALIZABLE` commit across `RF=3` |
-| Client retries after a dropped reply | Accidental double payout | Same `Idempotency-Key` replays once; new key returns `409 STATE_CONFLICT` |
-| One batch arrives short or damaged | Entire contract stalled | Only that milestone freezes; other milestones remain isolated |
-| Reused or expired delivery screenshot | False settlement claim | Single-use SHA-256 digest + `120s` DB-clock TTL rejects reuse (`422` / `409`) |
+| Worker delivers, client stalls | Chasing payment | Full amount is already locked in escrow |
+| Phone loses signal mid-payment | Guess whether to retry | Safe retry replays the original receipt once |
+| Someone reuses an old QR screenshot | Could trick a payout | Expired (`120s`) or already-used codes are rejected |
+| One delivery batch is missing items | Whole payment gets stuck | Only that milestone freezes for Admin review |
+| One database node crashes | App downtime or lost data | 3 replicated nodes keep data safe with zero corruption |
 
 ---
 
-## System Architecture
+## How It Works
 
-```mermaid
-flowchart TD
-    subgraph ClientTier["Browser Clients (Isolated Profiles)"]
-        U1["Client UI (Memory-only JWT)"]
-        U2["Worker UI (Local QR Canvas)"]
-        U3["Admin UI (Disputes & Reliability)"]
-        IDB["IndexedDB (Non-secret Pending Operation Refs)"]
-        U1 --- IDB
-    end
-
-    subgraph WebTier["Frontend Container (Next.js 16 Standalone)"]
-        PROXY["Same-origin /api/v1 Proxy (CSP, SSRF guard, 15s timeout)"]
-    end
-
-    subgraph ApiTier["Backend Container (Spring Boot 3.5.16 Modular Monolith)"]
-        SEC["SecurityConfig (Argon2id, HS256 JWT + kid, DB role check)"]
-        CMD["CommandRunner (Claim-first idempotency, 4 retries, 8s budget)"]
-        LED["LedgerService (Sorted UUID locks, double-entry postings)"]
-        PRF["ProofService (32B token, SHA-256, 120s TTL consume CTE)"]
-        DSP["DisputeService (Queue triage: DELIVERY / GENERAL)"]
-        REC["ReconciliationService (Q1-Q6 read-only snapshot)"]
-        OBX["OutboxWorker (SKIP LOCKED event delivery)"]
-        PRB["EndpointProbeService (Direct TCP probes)"]
-        SEC --> CMD
-        CMD --> LED
-        CMD --> PRF
-        CMD --> DSP
-    end
-
-    subgraph DbTier["Three-Node YugabyteDB YSQL Cluster (RF=3)"]
-        YB1["splitgrid-yb1 (local.lab.z1)"]
-        YB2["splitgrid-yb2 (local.lab.z2)"]
-        YB3["splitgrid-yb3 (local.lab.z3)"]
-        ROLES["Roles: sg_owner (migrations) | sg_setup (seed) | sg_app (runtime)"]
-        YB1 <--> YB2
-        YB2 <--> YB3
-        YB1 <--> YB3
-    end
-
-    subgraph ObsTier["Optional Monitoring Profile"]
-        PROM["Prometheus"]
-        GRAF["Grafana"]
-        PROM --> GRAF
-    end
-
-    U1 --> PROXY
-    U2 --> PROXY
-    U3 --> PROXY
-    PROXY --> SEC
-    LED -->|"Smart JDBC (42.7.3-yb-7)"| YB1
-    LED -->|"Failover / Topology"| YB2
-    LED -->|"Failover / Topology"| YB3
-    REC --> YB1
-    OBX --> YB1
-    PRB -.-> YB1
-    PRB -.-> YB2
-    PRB -.-> YB3
-    ApiTier -.->|"/actuator/prometheus"| PROM
-```
-
-### Design Principles
-
-- **Modular monolith, zero extra brokers:** All money movement stays inside one local serializable database transaction per command. No Kafka, microservices, blockchain, or Kubernetes.
-- **No direct balance edits:** `sg_app` has column-specific `UPDATE` grants only, zero `DELETE`, zero DDL, zero `UPDATE` on ledger/audit tables, and a `BEFORE INSERT` trigger blocking runtime `WALLET` inserts.
-- **Explicit client confirmation:** Camera scanning (`html5-qrcode`) and paste fallback only validate and populate the 43-character token format — scanned URLs are never opened and scanning alone never releases funds.
-- **No container-kill web endpoint:** Fault injection runs only through guarded WSL2 operator scripts in `chaos/`; the Reliability UI is strictly read-only.
-
----
-
-## End-to-End Milestone Flow
+SplitGrid turns a milestone deal into four simple steps — think of the QR code like a **delivery OTP** that releases locked escrow money when both sides confirm.
 
 ```mermaid
 sequenceDiagram
     actor C as Client
     actor W as Worker
     actor A as Admin
-    participant API as SplitGrid API
-    participant DB as YugabyteDB (RF=3)
+    participant App as SplitGrid App
+    participant DB as Database (3 nodes)
 
-    C->>API: POST /contracts (milestones in integer paise)
-    API->>DB: Insert contract + zero-opening escrow row
-    W->>API: POST /contracts/{id}/accept
-    C->>API: POST /contracts/{id}/fund (Idempotency-Key: K1)
-    API->>DB: Claim K1, lock Client & Escrow, debit Client, credit Escrow
+    C->>App: 1. Create contract with milestones
+    W->>App: 2. Accept terms
+    C->>App: 3. Fund full amount into escrow
+    App->>DB: Lock funds (Client → Escrow)
 
-    W->>API: POST /milestones/{m1}/submit
-    W->>API: POST /milestones/{m1}/proof/qr
-    API-->>W: 43-char token (120s TTL, SHA-256 stored in DB)
-    W-->>C: Show QR or paste token at handover
+    W->>App: 4. Submit batch + generate 120s QR code
+    W-->>C: Show QR at delivery handover
+    C->>App: 5. Scan or paste QR, review amount & click Confirm
 
-    C->>API: POST /milestones/{m1}/verify (Key: K2, token, confirmed=true)
-    alt Normal path
-        API->>DB: Lock, validate unused proof, burn token, Escrow -> Worker
-        API-->>C: 200 Receipt (RELEASED)
-    else HTTP reply drops after commit
-        API--xC: 503 UNKNOWN_OUTCOME (keep K2)
-        C->>API: GET /operations/K2 (or replay with K2)
-        API-->>C: 200 Receipt (Idempotency-Replayed: true)
+    alt Normal handover
+        App->>DB: Burn QR + pay worker (one transaction)
+        App-->>C: Receipt — Paid once
+    else Connection drops mid-reply
+        App--xC: Unknown outcome (keep same Request ID)
+        C->>App: Check status / retry with same ID
+        App-->>C: Same receipt — never charged twice
     end
 
-    opt Dispute on a SUBMITTED milestone
-        C->>API: POST /milestones/{m3}/dispute (MISSING_ITEMS / QUALITY / OTHER)
-        API->>DB: Revoke unused proof, freeze M3 amount, route queue
-        A->>API: POST /disputes/{d}/resolve (RELEASE or REFUND + note)
-        API->>DB: Atomic payout/refund + close contract if terminal
+    opt Something went wrong with a batch
+        C->>App: Open dispute (freeze only that milestone)
+        A->>App: Review & decide Refund or Release
+        App->>DB: Move held amount & record decision
     end
 ```
 
-### Milestone State Transitions
+### Milestone Lifecycle
 
 ```mermaid
 stateDiagram-v2
     [*] --> PENDING: Contract created
-    PENDING --> SUBMITTED: Worker submits delivery
-    SUBMITTED --> RELEASED: Client confirms live 120s QR
-    SUBMITTED --> DISPUTED: Either party opens dispute (proof revoked)
-    DISPUTED --> RELEASED: Admin ruling RELEASE
-    DISPUTED --> REFUNDED: Admin ruling REFUND
+    PENDING --> SUBMITTED: Worker marks delivered
+    SUBMITTED --> RELEASED: Client confirms 120s QR
+    SUBMITTED --> DISPUTED: Party reports an issue
+    DISPUTED --> RELEASED: Admin releases to worker
+    DISPUTED --> REFUNDED: Admin refunds to client
     RELEASED --> [*]
     REFUNDED --> [*]
 ```
 
 ---
 
-## Core Financial Invariants (`I1–I7`)
+## System Architecture
 
-| Guarantee | Enforcement Mechanism |
-|---|---|
-| **Exact integer math** | Amounts stored as `BIGINT` paise with checked Java `long` arithmetic; floats and scientific notation rejected at JSON deserialization |
-| **Balanced double-entry ledger** | Every `FUND`, `RELEASE`, and `REFUND` posts two opposite nonzero entries across distinct accounts |
-| **Conservation of funds** | Total account balances always equal total opening balances (`2,000,000` paise in the seeded fixture) |
-| **No negative spendable balances** | Guarded SQL debit (`WHERE balance_minor >= :amount`) plus schema `CHECK` constraints |
-| **No duplicate funding or settlement** | Unique constraints `uq_funding` and `uq_settlement` + sorted UUID lock order |
-| **Actor-scoped idempotency** | `ON CONFLICT (actor_id, operation_id) DO NOTHING RETURNING` with canonical SHA-256 request fingerprint (proof token hashed, never stored raw) |
-| **Independent reconciliation** | `Q1–Q6` executed on a single read-only `REPEATABLE_READ` snapshot and persisted to `reconciliation_runs` |
+SplitGrid stays intentionally simple: **one backend service**, **one web app**, and **one 3-node database**. No microservices, message brokers, or blockchain overhead.
+
+```mermaid
+flowchart TD
+    classDef ui fill:#1e293b,stroke:#94a3b8,color:#f8fafc,stroke-width:1.5px
+    classDef web fill:#102542,stroke:#60a5fa,color:#eff6ff,stroke-width:1.5px
+    classDef api fill:#0a2e25,stroke:#34d399,color:#ecfdf5,stroke-width:1.5px
+    classDef db fill:#172554,stroke:#60a5fa,color:#e0f2fe,stroke-width:1.5px
+    classDef mon fill:#302310,stroke:#fbbf24,color:#fef3c7,stroke-width:1.5px
+
+    subgraph Users["1. Users (Separate Browser Profiles)"]
+        C["Client Dashboard"]:::ui
+        W["Worker Dashboard & QR"]:::ui
+        A["Admin Disputes & Health"]:::ui
+    end
+
+    subgraph Frontend["2. Next.js Web App"]
+        P["Same-origin API Proxy & Security Headers"]:::web
+    end
+
+    subgraph Backend["3. Spring Boot API"]
+        AUTH["Login & Role Checks (JWT)"]:::api
+        SAFE["Safe Retry Engine (Idempotency)"]:::api
+        LED["Double-Entry Ledger"]:::api
+        QR["QR Proof Service (120s TTL)"]:::api
+        DISP["Dispute & Triage Service"]:::api
+        CHECK["Reconciliation Checks"]:::api
+        AUTH --> SAFE
+        SAFE --> LED
+        SAFE --> QR
+        SAFE --> DISP
+    end
+
+    subgraph Database["4. YugabyteDB Cluster (3 Replicated Nodes)"]
+        N1["Node 1 (Zone 1)"]:::db
+        N2["Node 2 (Zone 2)"]:::db
+        N3["Node 3 (Zone 3)"]:::db
+        N1 <--> N2
+        N2 <--> N3
+        N1 <--> N3
+    end
+
+    subgraph Monitoring["Optional Monitoring"]
+        M["Prometheus + Grafana"]:::mon
+    end
+
+    C --> P
+    W --> P
+    A --> P
+    P --> AUTH
+    LED --> N1
+    LED --> N2
+    LED --> N3
+    CHECK --> N1
+    Backend -.->|"/actuator/prometheus"| M
+```
+
+### Why These Choices Matter
+
+- **Exact integer money:** Every rupee is stored in **paise** (whole integers) — zero floating-point rounding bugs.
+- **Double-entry bookkeeping:** Every transfer debits one account and credits another together, so money is never created or lost.
+- **One-time QR codes:** Scanning a code only fills the input — funds move only after the client explicitly clicks **Confirm and release**.
+- **Built-in safety walls:** The runtime database user cannot delete transactions, edit past ledger entries, or mint wallet balances directly.
+
+> [!TIP]
+> Want the deep database details (`ISOLATION_SERIALIZABLE` retries, lock ordering, `Q1–Q6` SQL checks, and SHA-256 request fingerprinting)? Check [ARCHITECTURE.md](ARCHITECTURE.md) and [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md).
 
 ---
 
 ## Quick Start
 
-Full prerequisites (Docker Desktop + WSL2, optional Node.js / JDK 21) and detailed troubleshooting are in [SETUP.md](SETUP.md) and [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
+You only need **Docker Desktop** (with WSL2 on Windows). Step-by-step instructions are in [SETUP.md](SETUP.md).
 
 ```bash
-# 1. Create local env file and replace all CHANGE_ME_* values with random secrets
+# 1. Create your local secrets file (replace CHANGE_ME_* values)
 cp infrastructure/.env.example infrastructure/.env
 chmod 600 infrastructure/.env
 
-# 2. Start the three-node YugabyteDB cluster (RF=3)
+# 2. Start the 3-node database
 lab=(docker compose --project-name splitgrid-lab --env-file infrastructure/.env -f infrastructure/compose.yaml)
 "${lab[@]}" up -d --wait yb1 yb2 yb3
 
-# 3. Configure placement/roles, run Flyway migrations, apply runtime grants, and seed fixture wallets
+# 3. Configure replication, run migrations, apply permissions & seed demo accounts
 bash infrastructure/scripts/bootstrap-cluster.sh
 EXPECTED_CONTEXT="$(docker context show)" bash chaos/verify-cluster.sh
 "${lab[@]}" run --rm --build migrate
 bash infrastructure/scripts/apply-grants.sh
 "${lab[@]}" run --rm seed
 
-# 4. Build and launch API + Web UI
+# 4. Build and start the API + Web App
 "${lab[@]}" up -d --build --wait api web
 ```
 
-Default loopback endpoints (override with `WEB_HOST_PORT` / `API_HOST_PORT` in `infrastructure/.env`):
-- **Web UI:** `http://127.0.0.1:3000` (open Client, Worker, and Admin in separate browser profiles)
-- **API / OpenAPI:** `http://127.0.0.1:8080` · `/swagger-ui.html`
+Open **`http://127.0.0.1:3000`** *(tip: use separate browser profiles for Client, Worker, and Admin).*
+- **API Docs (Swagger):** `http://127.0.0.1:8080/swagger-ui.html`
 - **Optional Monitoring:** `"${lab[@]}" --profile monitoring up -d prometheus grafana` (Prometheus `:9090`, Grafana `:3001`)
 
 ---
 
-## Verification Snapshot
+## What's Been Tested
 
-| Check | Status | Summary |
+| Area | Status | Result |
 |---|---|---|
-| Three-node YugabyteDB (`RF=3`) | Verified | All 3 nodes healthy (`z1`/`z2`/`z3`), identical cross-node reads, `sg_app` negative grant tests passed |
-| Backend unit tests (`mvn package`) | Verified | `31/31` JUnit 5 tests passed in Docker; `16` OpenAPI routes match `API_SPECIFICATION.md` |
-| Frontend checks | Verified | `typecheck`, `lint`, `9/9` Vitest tests, Next.js 16 standalone build, `1440×900` & `390×844` visual checks |
-| End-to-end `Market delivery` flow | Verified | `T01–T03`, `T05`, `T08`, `T09`, `T15` passed via proxy; `Q1–Q6 = 0` |
-| Post-commit response drop (`T06`) | Verified | `ChaosHook` drop + `10×` concurrent replay + worker dispute passed (`live-4`, `CHAOS_ENABLED` reset to `false`) |
-| Single-node `yb3` `SIGKILL` | Verified (safe) | Trial 2 returned zero `401`/`500`, honest `503 UNKNOWN_OUTCOME`, and `Q1–Q6 = 0` through outage and recovery |
-| Full `100`-way `T04`, barrier `T10`, `T11` quorum loss, host IT, `T14` Playwright, `T16` k6 | Pending | Scripts and test classes are included; see [TEST_RESULTS.md](TEST_RESULTS.md) |
+| 3-node database cluster | ![Pass](https://img.shields.io/badge/Verified-0A684E?style=flat-square) | All 3 nodes healthy, identical reads, restricted runtime permissions tested |
+| Backend unit tests | ![Pass](https://img.shields.io/badge/31%2F31_Passed-0A684E?style=flat-square) | Compiled and verified in Docker; all `16` API routes match spec |
+| Frontend checks & UI | ![Pass](https://img.shields.io/badge/9%2F9_Passed-0A684E?style=flat-square) | Lint, typecheck, build, and desktop/mobile layouts clean |
+| Full payment & dispute flow | ![Pass](https://img.shields.io/badge/Verified-0A684E?style=flat-square) | End-to-end escrow, QR rotation, replay, dispute freeze & refund (`0` ledger errors) |
+| Dropped-response crash test | ![Pass](https://img.shields.io/badge/Verified-0A684E?style=flat-square) | `10×` concurrent retries returned 1 unique payout |
+| Killing a live database node | ![Pass](https://img.shields.io/badge/Safe-1D4ED8?style=flat-square) | Honest `503` during failover, zero corruption, recovered cleanly |
+| High-scale stress & quorum scripts | ![Pending](https://img.shields.io/badge/Pending-92400E?style=flat-square) | `100`-way race, barrier script, quorum loss, full Playwright E2E, k6 ([TEST_RESULTS.md](TEST_RESULTS.md)) |
 
 ---
 
-## Repository Layout
+## Project Layout
 
-| Path | Contents |
+| Folder | What's Inside |
 |---|---|
-| `backend/` | Java 21 + Spring Boot 3.5.16 modular monolith, Flyway SQL (`V1`, `V2`), `migrate`/`seed` jobs, unit & Testcontainers IT tests, Dockerfile |
-| `frontend/` | Next.js 16 App Router, scroll-storytelling landing page with sign-in, same-origin `/api/v1` proxy, QR display/scanner, IndexedDB pending store, Vitest & Playwright specs |
-| `infrastructure/` | Docker Compose (`splitgrid-lab`), `.env.example`, role/grant SQL, bootstrap scripts, optional Prometheus & Grafana configs |
-| `chaos/` | Guarded WSL2 verification and fault-injection scripts (`verify-cluster.sh`, `interrupt-m2.sh`, `t11-quorum-loss.sh`, `restore-cluster.sh`) |
-| `benchmarks/` | Optional bounded k6 load test (`load-test.js`) |
+| `backend/` | Spring Boot API, migrations, demo seed job, unit & integration tests |
+| `frontend/` | Next.js web app, landing page with sign-in, QR generator/scanner, recovery UI |
+| `infrastructure/` | Docker Compose setup, `.env.example`, DB roles/grants SQL, monitoring config |
+| `chaos/` | Safe local scripts to verify cluster health and test node outages |
+| `benchmarks/` | Optional k6 load test script |
 
-## Documentation Index
+## Documentation
 
-| Document | Purpose |
+> [!NOTE]
+> New to the project? Start with [SETUP.md](SETUP.md) and [DEMO_SCRIPT.md](DEMO_SCRIPT.md). Diving deeper? Open the specs below.
+
+| Doc | About |
 |---|---|
-| [SETUP.md](SETUP.md) · [TROUBLESHOOTING.md](TROUBLESHOOTING.md) | Step-by-step installation, startup, and recovery guide |
-| [DEMO_SCRIPT.md](DEMO_SCRIPT.md) | Live demo walkthrough and judging script |
-| [PRD.md](PRD.md) · [IMPLEMENTATION_ROADMAP.md](IMPLEMENTATION_ROADMAP.md) | Product requirements, priorities, and scope |
-| [ARCHITECTURE.md](ARCHITECTURE.md) · [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md) | Locking order, retries, invariants `I1–I7`, and schema design |
-| [API_SPECIFICATION.md](API_SPECIFICATION.md) · [SECURITY.md](SECURITY.md) | Wire contracts, error codes, auth model, and QR proof lifecycle |
-| [TEST_PLAN.md](TEST_PLAN.md) · [TEST_RESULTS.md](TEST_RESULTS.md) | Acceptance scenarios, executed trials, and remaining coverage |
-| [DECISIONS.md](DECISIONS.md) · [KNOWN_ISSUES.md](KNOWN_ISSUES.md) · [DEPENDENCIES.md](DEPENDENCIES.md) | Architecture decisions, caveats, and pinned dependency versions |
-| [FINAL_REPORT.md](FINAL_REPORT.md) · [CHANGELOG.md](CHANGELOG.md) · [AGENTS.md](AGENTS.md) | Readiness summary, release history, and contributor guidelines |
+| [SETUP.md](SETUP.md) · [TROUBLESHOOTING.md](TROUBLESHOOTING.md) | Installation, startup commands, and common fixes |
+| [DEMO_SCRIPT.md](DEMO_SCRIPT.md) | Walkthrough script for live demos |
+| [ARCHITECTURE.md](ARCHITECTURE.md) · [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md) | Locking, retries, invariants, and table schema |
+| [API_SPECIFICATION.md](API_SPECIFICATION.md) · [SECURITY.md](SECURITY.md) | Endpoints, error codes, auth, and QR security rules |
+| [TEST_PLAN.md](TEST_PLAN.md) · [TEST_RESULTS.md](TEST_RESULTS.md) | Test scenarios, recorded trials, and remaining runs |
+| [DECISIONS.md](DECISIONS.md) · [KNOWN_ISSUES.md](KNOWN_ISSUES.md) · [FINAL_REPORT.md](FINAL_REPORT.md) | Design decisions, known caveats, and readiness summary |
+| [CHANGELOG.md](CHANGELOG.md) · [DEPENDENCIES.md](DEPENDENCIES.md) · [AGENTS.md](AGENTS.md) | Release notes, pinned versions, and contributor guidelines |

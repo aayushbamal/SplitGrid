@@ -1,6 +1,14 @@
 <div align="center">
 
-<img src="assets/splitgrid-poster.jpg" alt="SplitGrid — Money moves once." width="100%" />
+<br />
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="assets/splitgrid-lockup-light.svg" />
+  <source media="(prefers-color-scheme: dark)" srcset="assets/splitgrid-lockup-dark.svg" />
+  <img src="assets/splitgrid-lockup-dark.svg" alt="SplitGrid — Money moves once." width="380" />
+</picture>
+
+<br />
 
 <br />
 

@@ -8,6 +8,7 @@ import { DEMO_ACCOUNTS } from '@/lib/types';
 import { ProblemTheater } from './landing/ProblemTheater';
 import { SolutionTheater } from './landing/SolutionTheater';
 import { useHeroParallax } from './landing/useScrollProgress';
+import { SplitGridLogo } from './SplitGridLogo';
 
 export function LoginView() {
   const { setSession } = useAuth();
@@ -65,9 +66,7 @@ export function LoginView() {
       >
         <div className="mx-auto flex h-full max-w-7xl items-center justify-between px-6 sm:px-10">
           <a href="#top" className="flex items-center gap-2.5">
-            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#0a684e] text-[11px] font-bold text-white">
-              SG
-            </span>
+            <SplitGridLogo className="h-7 w-7" tone={overDark ? 'light' : 'dark'} />
             <span className={`text-sm font-semibold tracking-tight ${overDark ? 'text-white' : 'text-slate-900'}`}>
               SplitGrid
             </span>

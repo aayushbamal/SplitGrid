@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/splitgrid-banner.svg" alt="SplitGrid — Money moves once. Even when networks fail." width="100%" />
+<img src="assets/splitgrid-poster.jpg" alt="SplitGrid — Money moves once." width="100%" />
 
 <br />
 

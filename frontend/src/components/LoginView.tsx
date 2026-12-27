@@ -1,14 +1,14 @@
 'use client';
 
 import React, { useRef, useState } from 'react';
-import { ArrowDown, ArrowRight, ArrowUp, Lock } from 'lucide-react';
+import { ArrowDown, ArrowRight, ArrowUp } from 'lucide-react';
 import { splitGridApi, ApiClientError } from '@/lib/apiClient';
 import { useAuth } from '@/lib/authContext';
 import { DEMO_ACCOUNTS } from '@/lib/types';
 import { ProblemTheater } from './landing/ProblemTheater';
 import { SolutionTheater } from './landing/SolutionTheater';
 import { useHeroParallax } from './landing/useScrollProgress';
-import { SplitGridLogo } from './SplitGridLogo';
+import { SplitGridLogo, SplitGridWordmark } from './SplitGridLogo';
 
 export function LoginView() {
   const { setSession } = useAuth();
@@ -65,11 +65,8 @@ export function LoginView() {
         }`}
       >
         <div className="mx-auto flex h-full max-w-7xl items-center justify-between px-6 sm:px-10">
-          <a href="#top" className="flex items-center gap-2.5">
-            <SplitGridLogo className="h-7 w-7" tone={overDark ? 'light' : 'dark'} />
-            <span className={`text-sm font-semibold tracking-tight ${overDark ? 'text-white' : 'text-slate-900'}`}>
-              SplitGrid
-            </span>
+          <a href="#top" className="flex items-center">
+            <SplitGridWordmark tone={overDark ? 'light' : 'dark'} size="sm" />
           </a>
           <nav
             aria-label="Story chapters"
@@ -165,9 +162,13 @@ export function LoginView() {
           {/* Embedded Sign-In — quiet frosted glass resting lightly over the open studio space */}
           <div id="signin" className="scroll-mt-24 lg:col-span-5">
             <div className="glass-signin mx-auto max-w-md p-6 sm:p-8">
-              <div className="flex items-center gap-2 text-slate-900">
-                <Lock className="h-4 w-4 text-[#0a684e]" />
-                <h2 className="text-lg font-semibold tracking-tight">Sign in to lab workspace</h2>
+              <div className="flex items-center gap-2.5 text-slate-900">
+                <SplitGridLogo className="h-6 w-6 shrink-0" tone="dark" />
+                <h2 className="text-lg font-semibold tracking-tight">
+                  Sign in to <span className="font-extrabold">Split</span>
+                  <span className="font-extrabold text-[#0a684e]">Grid</span>
+                  <span className="font-extrabold text-[#E6A22E]">.</span>
+                </h2>
               </div>
               <p className="mt-1 text-xs leading-relaxed text-slate-600">
                 Select a seeded identity and enter the local password from <code className="font-mono text-slate-800">infrastructure/.env</code>.
@@ -323,10 +324,8 @@ export function LoginView() {
       {/* CHAPTER 04 — Tranquil Deep-Emerald Epilogue */}
       <footer id="epilogue" className="relative bg-[#08382b] px-6 py-24 text-white sm:px-10 lg:px-16">
         <div className="mx-auto flex max-w-6xl flex-col items-start justify-between gap-10 sm:flex-row sm:items-end">
-          <div className="space-y-4">
-            <div className="font-mono text-[10px] uppercase tracking-[0.26em] text-emerald-200/75">
-              Epilogue
-            </div>
+          <div className="space-y-5">
+            <SplitGridWordmark tone="light" size="lg" subtitle="MONEY MOVES ONCE." />
             <h2 className="max-w-xl font-display text-5xl leading-[1.03] tracking-tight text-white sm:text-6xl">
               Now inspect the live <em className="italic text-emerald-200">ledger</em> yourself.
             </h2>

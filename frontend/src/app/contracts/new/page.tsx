@@ -8,6 +8,7 @@ import { ApiClientError, isUncertainOutcomeError, newOperationKey, splitGridApi 
 import { useAuth } from '@/lib/authContext';
 import { formatPaiseToInr, parseInrToPaise, sumPaise } from '@/lib/money';
 import { UUID_REGEX } from '@/lib/types';
+import { SplitGridWordmark } from '@/components/SplitGridLogo';
 
 interface DraftMilestone {
   amountInr: string;
@@ -49,6 +50,7 @@ export default function NewContractPage() {
   if (!session) {
     return (
       <div className="card p-8 text-center">
+        <SplitGridWordmark tone="dark" size="md" className="mb-4" />
         <p className="text-sm text-slate-700">Please sign in as a client to create a contract.</p>
         <Link href="/" className="btn-primary mt-4">Go to sign in</Link>
       </div>

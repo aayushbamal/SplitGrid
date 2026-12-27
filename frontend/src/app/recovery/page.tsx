@@ -7,6 +7,7 @@ import { ApiClientError, splitGridApi } from '@/lib/apiClient';
 import { useAuth } from '@/lib/authContext';
 import { formatPaiseToInr } from '@/lib/money';
 import { RECOVERY_POLL_SCHEDULE_MS, UUID_V4_REGEX, type OperationLookup } from '@/lib/types';
+import { SplitGridWordmark } from '@/components/SplitGridLogo';
 
 export default function RecoveryPage() {
   const { session, online, pendingRefs, resolvePending, getReplayIntent } = useAuth();
@@ -79,6 +80,7 @@ export default function RecoveryPage() {
   if (!session) {
     return (
       <div className="card p-8 text-center">
+        <SplitGridWordmark tone="dark" size="md" className="mb-4" />
         <p className="text-sm text-slate-700">Sign in to inspect your pending operation references and look up committed receipts.</p>
         <Link href="/" className="btn-primary mt-4">Go to sign in</Link>
       </div>

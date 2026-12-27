@@ -7,6 +7,7 @@ import { ApiClientError, splitGridApi } from '@/lib/apiClient';
 import { useAuth } from '@/lib/authContext';
 import { formatPaiseToInr } from '@/lib/money';
 import type { Transfer } from '@/lib/types';
+import { SplitGridWordmark } from '@/components/SplitGridLogo';
 import { StatusBadge } from '@/components/StatusBadge';
 
 export default function TransactionsPage() {
@@ -53,6 +54,7 @@ export default function TransactionsPage() {
   if (!session) {
     return (
       <div className="card p-8 text-center">
+        <SplitGridWordmark tone="dark" size="md" className="mb-4" />
         <p className="text-sm text-slate-700">Sign in to inspect ledger history.</p>
         <Link href="/" className="btn-primary mt-4">Go to sign in</Link>
       </div>

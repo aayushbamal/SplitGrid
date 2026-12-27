@@ -26,6 +26,7 @@ import { ApiClientError, splitGridApi } from '@/lib/apiClient';
 import { useAuth } from '@/lib/authContext';
 import type { Metrics, ReconciliationReport } from '@/lib/types';
 import { StatusBadge } from '@/components/StatusBadge';
+import { SplitGridWordmark } from '@/components/SplitGridLogo';
 
 const OPERATOR_COMMANDS = [
   {
@@ -104,6 +105,7 @@ export default function ReliabilityPage() {
   if (!session) {
     return (
       <div className="card p-8 text-center">
+        <SplitGridWordmark tone="dark" size="md" className="mb-4" />
         <p className="text-sm text-slate-700">Sign in as ADMIN to view live reliability and reconciliation metrics.</p>
         <Link href="/" className="btn-primary mt-4">Go to sign in</Link>
       </div>

@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import { Copy, Check, RefreshCw } from 'lucide-react';
+import { SplitGridLogo } from './SplitGridLogo';
 
 interface QrDisplayProps {
   token: string;
@@ -62,7 +63,8 @@ export function QrDisplay({ token, expiresAt, milestonePosition, onRotate, rotat
         </div>
         <div className="min-w-0 flex-1 space-y-2.5">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-600">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-600">
+              <SplitGridLogo className="h-4 w-4 shrink-0" tone="dark" />
               Single-Use Proof · M{milestonePosition}
             </span>
             <span

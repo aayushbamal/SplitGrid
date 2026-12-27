@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '@/lib/authContext';
 import { PendingRecoveryBanner } from './PendingRecoveryBanner';
-import { SplitGridLogo } from './SplitGridLogo';
+import { SplitGridWordmark } from './SplitGridLogo';
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const { session, email, online, signOut } = useAuth();
@@ -82,12 +82,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <header className="sticky top-0 z-30 border-b bg-white/95 backdrop-blur">
           <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
             <div className="flex items-center gap-6">
-              <Link href="/" className="flex items-center gap-2.5 text-slate-900">
-                <SplitGridLogo className="h-8 w-8" tone="dark" />
-                <div className="leading-tight">
-                  <div className="text-sm font-bold tracking-tight">SplitGrid</div>
-                  <div className="text-[11px] font-medium text-slate-500">Milestone Escrow</div>
-                </div>
+              <Link href="/" className="flex items-center text-slate-900">
+                <SplitGridWordmark tone="dark" size="md" subtitle="Milestone Escrow" />
               </Link>
               <nav aria-label="Primary navigation" className="flex flex-wrap items-center gap-1">
                 {navItems.map((item) => {

@@ -1,0 +1,44 @@
+# SplitGrid .gitignore
+
+# Secrets & local environment
+.env
+.env.*
+!.env.example
+infrastructure/.env
+infrastructure/.env.*
+!infrastructure/.env.example
+*.pem
+*.key
+*.jks
+*.p12
+*.crt
+*.secrets
+credentials*.txt
+
+# OS & editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Java / Maven
+backend/target/
+backend/.mvn/wrapper/maven-wrapper.jar
+*.log
+hs_err_pid*
+
+# Node / Next.js / Testing
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/coverage/
+frontend/playwright-report/
+frontend/test-results/
+frontend/*.tsbuildinfo
+
+# Chaos & benchmark run artifacts (may contain local IDs/traces)
+chaos/runs/
+benchmarks/results/
+*.tmp

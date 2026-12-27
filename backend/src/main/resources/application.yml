@@ -1,0 +1,115 @@
+spring:
+  application:
+    name: splitgrid-api
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:yugabytedb://127.0.0.1:5433/splitgrid?load-balance=true}
+    username: ${DB_USER:sg_app}
+    password: ${DB_PASSWORD:}
+    driver-class-name: ${SPRING_DATASOURCE_DRIVER_CLASS_NAME:com.yugabyte.Driver}
+    hikari:
+      pool-name: splitgrid-hikari
+      maximum-pool-size: 6
+      minimum-idle: 2
+      connection-timeout: 2000
+      validation-timeout: 1500
+      idle-timeout: 60000
+      max-lifetime: 300000
+      data-source-properties:
+        connectTimeout: 2
+        socketTimeout: 2
+        loginTimeout: 2
+        tcpKeepAlive: true
+  flyway:
+    enabled: false
+    locations: classpath:db/migration
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true
+      accept-float-as-int: false
+      fail-on-trailing-tokens: true
+    serialization:
+      write-dates-as-timestamps: false
+
+server:
+  port: ${SERVER_PORT:8080}
+  error:
+    include-stacktrace: never
+    include-message: never
+    include-binding-errors: never
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+  metrics:
+    tags:
+      application: splitgrid-api
+
+springdoc:
+  api-docs:
+    enabled: ${SWAGGER_ENABLED:true}
+    path: /v3/api-docs
+  swagger-ui:
+    enabled: ${SWAGGER_ENABLED:true}
+    path: /swagger-ui.html
+
+logging:
+  pattern:
+    console: "%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX} %-5level [%X{requestId}] [%X{actorId}] [%X{operationId}] %logger{36} - %msg%n"
+  level:
+    root: INFO
+    com.splitgrid: INFO
+
+app:
+  flyway:
+    validate-on-boot: ${FLYWAY_VALIDATE_ON_BOOT:true}
+    validation-url: ${FLYWAY_VALIDATION_URL:}
+  jwt:
+    issuer: ${JWT_ISSUER:splitgrid-lab}
+    audience: ${JWT_AUDIENCE:splitgrid-api}
+    key-id: ${JWT_KEY_ID:sg-lab-hs256-v1}
+    signing-key: ${JWT_SIGNING_KEY:}
+    ttl-seconds: 900
+    max-clock-skew-seconds: 30
+  rate-limit:
+    login-per-minute: ${RATE_LIMIT_LOGIN_PER_MIN:5}
+    proof-per-minute: ${RATE_LIMIT_PROOF_PER_MIN:20}
+    financial-per-minute: ${RATE_LIMIT_FINANCIAL_PER_MIN:120}
+  command:
+    max-attempts: 4
+    budget-millis: 8000
+    backoff-caps-millis: [50, 100, 200]
+  proof:
+    ttl-seconds: 120
+  probes:
+    hosts: ${YB_PROBE_HOSTS:yb1:5433,yb2:5433,yb3:5433}
+    connect-timeout-millis: 1000
+  reconciliation:
+    schedule-enabled: ${RECONCILIATION_SCHEDULE_ENABLED:true}
+    fixed-delay-millis: 5000
+  outbox:
+    enabled: ${OUTBOX_ENABLED:true}
+    poll-delay-millis: 2000
+    max-backoff-seconds: 60
+  chaos:
+    enabled: ${CHAOS_ENABLED:false}
+    signal-dir: ${CHAOS_SIGNAL_DIR:/var/run/splitgrid-chaos}
+    barrier-max-wait-millis: 3000
+  migration:
+    jdbc-url: ${MIGRATION_JDBC_URL:}
+    user: ${DB_OWNER_USER:sg_owner}
+    password: ${DB_OWNER_PASSWORD:}
+  seed:
+    jdbc-url: ${SEED_JDBC_URL:}
+    user: ${DB_SETUP_USER:sg_setup}
+    password: ${DB_SETUP_PASSWORD:}
+    client-password: ${SEED_CLIENT_PASSWORD:}
+    worker-password: ${SEED_WORKER_PASSWORD:}
+    admin-password: ${SEED_ADMIN_PASSWORD:}
+    other-password: ${SEED_OTHER_PASSWORD:}

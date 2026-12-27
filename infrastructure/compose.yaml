@@ -1,0 +1,245 @@
+name: splitgrid-lab
+
+services:
+  yb1:
+    image: ${YB_IMAGE:-yugabytedb/yugabyte:2024.2.12.0-b74}
+    container_name: splitgrid-yb1
+    hostname: yb1
+    restart: "no"
+    environment:
+      YSQL_PASSWORD: ${DB_SUPER_PASSWORD:?Set DB_SUPER_PASSWORD in infrastructure/.env}
+    command:
+      - bin/yugabyted
+      - start
+      - --background=false
+      - --base_dir=/mnt/yugabyte
+      - --advertise_address=${YB1_IP:-172.29.0.11}
+      - --cloud_location=local.lab.z1
+      - --fault_tolerance=zone
+      - --tserver_flags=ysql_enable_auth=true
+    volumes:
+      - yb1_data:/mnt/yugabyte
+    networks:
+      splitgrid_net:
+        ipv4_address: ${YB1_IP:-172.29.0.11}
+    healthcheck:
+      test: ["CMD-SHELL", "PGPASSWORD=\"$$YSQL_PASSWORD\" bin/ysqlsh -h ${YB1_IP:-172.29.0.11} -p 5433 -U yugabyte -d yugabyte -c 'SELECT 1' >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 15s
+    labels:
+      com.splitgrid.role: database
+      com.splitgrid.zone: local.lab.z1
+
+  yb2:
+    image: ${YB_IMAGE:-yugabytedb/yugabyte:2024.2.12.0-b74}
+    container_name: splitgrid-yb2
+    hostname: yb2
+    restart: "no"
+    environment:
+      YSQL_PASSWORD: ${DB_SUPER_PASSWORD:?Set DB_SUPER_PASSWORD in infrastructure/.env}
+    command:
+      - bin/yugabyted
+      - start
+      - --background=false
+      - --base_dir=/mnt/yugabyte
+      - --advertise_address=${YB2_IP:-172.29.0.12}
+      - --join=${YB1_IP:-172.29.0.11}
+      - --cloud_location=local.lab.z2
+      - --fault_tolerance=zone
+      - --tserver_flags=ysql_enable_auth=true
+    volumes:
+      - yb2_data:/mnt/yugabyte
+    networks:
+      splitgrid_net:
+        ipv4_address: ${YB2_IP:-172.29.0.12}
+    healthcheck:
+      test: ["CMD-SHELL", "PGPASSWORD=\"$$YSQL_PASSWORD\" bin/ysqlsh -h ${YB2_IP:-172.29.0.12} -p 5433 -U yugabyte -d yugabyte -c 'SELECT 1' >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 15s
+    labels:
+      com.splitgrid.role: database
+      com.splitgrid.zone: local.lab.z2
+
+  yb3:
+    image: ${YB_IMAGE:-yugabytedb/yugabyte:2024.2.12.0-b74}
+    container_name: splitgrid-yb3
+    hostname: yb3
+    restart: "no"
+    environment:
+      YSQL_PASSWORD: ${DB_SUPER_PASSWORD:?Set DB_SUPER_PASSWORD in infrastructure/.env}
+    command:
+      - bin/yugabyted
+      - start
+      - --background=false
+      - --base_dir=/mnt/yugabyte
+      - --advertise_address=${YB3_IP:-172.29.0.13}
+      - --join=${YB1_IP:-172.29.0.11}
+      - --cloud_location=local.lab.z3
+      - --fault_tolerance=zone
+      - --tserver_flags=ysql_enable_auth=true
+    volumes:
+      - yb3_data:/mnt/yugabyte
+    networks:
+      splitgrid_net:
+        ipv4_address: ${YB3_IP:-172.29.0.13}
+    healthcheck:
+      test: ["CMD-SHELL", "PGPASSWORD=\"$$YSQL_PASSWORD\" bin/ysqlsh -h ${YB3_IP:-172.29.0.13} -p 5433 -U yugabyte -d yugabyte -c 'SELECT 1' >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 15s
+    labels:
+      com.splitgrid.role: database
+      com.splitgrid.zone: local.lab.z3
+
+  migrate:
+    image: splitgrid-backend:local
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    profiles: ["jobs"]
+    restart: "no"
+    environment:
+      SPRING_PROFILES_ACTIVE: migrate
+      SPRING_MAIN_WEB_APPLICATION_TYPE: "none"
+      MIGRATION_JDBC_URL: ${MIGRATION_JDBC_URL:-jdbc:postgresql://yb1:5433/splitgrid}
+      DB_OWNER_USER: ${DB_OWNER_USER:-sg_owner}
+      DB_OWNER_PASSWORD: ${DB_OWNER_PASSWORD:?Set DB_OWNER_PASSWORD in infrastructure/.env}
+    networks:
+      - splitgrid_net
+
+  seed:
+    image: splitgrid-backend:local
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    profiles: ["jobs"]
+    restart: "no"
+    environment:
+      SPRING_PROFILES_ACTIVE: seed
+      SPRING_MAIN_WEB_APPLICATION_TYPE: "none"
+      SEED_JDBC_URL: ${MIGRATION_JDBC_URL:-jdbc:postgresql://yb1:5433/splitgrid}
+      DB_SETUP_USER: ${DB_SETUP_USER:-sg_setup}
+      DB_SETUP_PASSWORD: ${DB_SETUP_PASSWORD:?Set DB_SETUP_PASSWORD in infrastructure/.env}
+      SEED_CLIENT_PASSWORD: ${SEED_CLIENT_PASSWORD:?Set SEED_CLIENT_PASSWORD in infrastructure/.env}
+      SEED_WORKER_PASSWORD: ${SEED_WORKER_PASSWORD:?Set SEED_WORKER_PASSWORD in infrastructure/.env}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:?Set SEED_ADMIN_PASSWORD in infrastructure/.env}
+      SEED_OTHER_PASSWORD: ${SEED_OTHER_PASSWORD:?Set SEED_OTHER_PASSWORD in infrastructure/.env}
+    networks:
+      - splitgrid_net
+
+  api:
+    image: splitgrid-backend:local
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    container_name: splitgrid-api
+    restart: "no"
+    ports:
+      - "127.0.0.1:${API_HOST_PORT:-8080}:8080"
+    environment:
+      DB_NAME: ${DB_NAME:-splitgrid}
+      DB_USER: ${DB_USER:-sg_app}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in infrastructure/.env}
+      SPRING_DATASOURCE_DRIVER_CLASS_NAME: ${SPRING_DATASOURCE_DRIVER_CLASS_NAME:-com.yugabyte.Driver}
+      SPRING_DATASOURCE_URL: ${SPRING_DATASOURCE_URL:-jdbc:yugabytedb://yb1:5433,yb2:5433,yb3:5433/splitgrid?load-balance=true}
+      FLYWAY_VALIDATION_URL: ${MIGRATION_JDBC_URL:-jdbc:postgresql://yb1:5433/splitgrid}
+      YB_PROBE_HOSTS: yb1:5433,yb2:5433,yb3:5433
+      JWT_ISSUER: ${JWT_ISSUER:-splitgrid-lab}
+      JWT_AUDIENCE: ${JWT_AUDIENCE:-splitgrid-api}
+      JWT_KEY_ID: ${JWT_KEY_ID:-sg-lab-hs256-v1}
+      JWT_SIGNING_KEY: ${JWT_SIGNING_KEY:?Set JWT_SIGNING_KEY in infrastructure/.env}
+      OUTBOX_ENABLED: ${OUTBOX_ENABLED:-true}
+      RECONCILIATION_SCHEDULE_ENABLED: ${RECONCILIATION_SCHEDULE_ENABLED:-true}
+      SWAGGER_ENABLED: ${SWAGGER_ENABLED:-true}
+      CHAOS_ENABLED: ${CHAOS_ENABLED:-false}
+      CHAOS_SIGNAL_DIR: /var/run/splitgrid-chaos
+      RATE_LIMIT_LOGIN_PER_MIN: ${RATE_LIMIT_LOGIN_PER_MIN:-5}
+      RATE_LIMIT_PROOF_PER_MIN: ${RATE_LIMIT_PROOF_PER_MIN:-20}
+      RATE_LIMIT_FINANCIAL_PER_MIN: ${RATE_LIMIT_FINANCIAL_PER_MIN:-120}
+    volumes:
+      - ../chaos/runs:/var/run/splitgrid-chaos
+    networks:
+      splitgrid_net:
+        ipv4_address: ${API_IP:-172.29.0.20}
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail --silent http://127.0.0.1:8080/actuator/health/liveness >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 25s
+    labels:
+      com.splitgrid.role: api
+
+  web:
+    build:
+      context: ../frontend
+      dockerfile: Dockerfile
+    container_name: splitgrid-web
+    restart: "no"
+    ports:
+      - "127.0.0.1:${WEB_HOST_PORT:-3000}:3000"
+    environment:
+      API_UPSTREAM: ${API_UPSTREAM:-http://api:8080}
+      NODE_ENV: production
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      splitgrid_net:
+        ipv4_address: ${WEB_IP:-172.29.0.21}
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    labels:
+      com.splitgrid.role: web
+
+  prometheus:
+    image: prom/prometheus:v3.2.1
+    container_name: splitgrid-prometheus
+    profiles: ["monitoring"]
+    restart: "no"
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    networks:
+      - splitgrid_net
+
+  grafana:
+    image: grafana/grafana:11.5.2
+    container_name: splitgrid-grafana
+    profiles: ["monitoring"]
+    restart: "no"
+    ports:
+      - "127.0.0.1:3001:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-local-dev-change-me}
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      - prometheus
+    networks:
+      - splitgrid_net
+
+networks:
+  splitgrid_net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${LAB_SUBNET:-172.29.0.0/24}
+
+volumes:
+  yb1_data:
+  yb2_data:
+  yb3_data:

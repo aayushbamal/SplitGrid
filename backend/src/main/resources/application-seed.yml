@@ -1,0 +1,20 @@
+spring:
+  main:
+    web-application-type: none
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration
+      - org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfiguration
+      - org.springframework.boot.autoconfigure.security.oauth2.resource.servlet.OAuth2ResourceServerAutoConfiguration
+  flyway:
+    enabled: false
+
+app:
+  flyway:
+    validate-on-boot: false
+  reconciliation:
+    schedule-enabled: false
+  outbox:
+    enabled: false
+  chaos:
+    enabled: false

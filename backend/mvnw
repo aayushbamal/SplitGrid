@@ -1,0 +1,19 @@
+#!/usr/bin/env sh
+# SplitGrid Maven launcher (prefers installed mvn or cached maven-wrapper.jar; never pipes remote scripts)
+set -eu
+
+BASE_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+if command -v mvn >/dev/null 2>&1; then
+  exec mvn -f "${BASE_DIR}/pom.xml" "$@"
+fi
+
+WRAPPER_JAR="${BASE_DIR}/.mvn/wrapper/maven-wrapper.jar"
+if [ -f "$WRAPPER_JAR" ] && command -v java >/dev/null 2>&1; then
+  exec java -Dmaven.multiModuleProjectDirectory="$BASE_DIR" \
+    -cp "$WRAPPER_JAR" \
+    org.apache.maven.wrapper.MavenWrapperMain "$@"
+fi
+
+echo "ERROR: Maven ('mvn') and ${WRAPPER_JAR} are not available." >&2
+echo "Install JDK 21 + Maven 3.9+ (see SETUP.md) or build via Docker Compose." >&2
+exit 1

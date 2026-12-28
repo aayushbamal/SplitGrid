@@ -27,9 +27,6 @@
 
 ---
 
-> [!IMPORTANT]
-> **Local hackathon prototype — Simulated INR only.** No real banks, no real money, and no external payment gateways are connected. All balances and transactions live inside your own local Docker database.
-
 ## What Problem Does SplitGrid Solve?
 
 Imagine a restaurant ordering ₹10,000 of supplies split across 3 deliveries:

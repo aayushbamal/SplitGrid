@@ -73,7 +73,9 @@ class SplitGridIntegrationIT {
         reg.add("app.rate-limit.login-per-minute", () -> "1000");
         reg.add("app.rate-limit.proof-per-minute", () -> "1000");
         reg.add("app.rate-limit.financial-per-minute", () -> "1000");
+        reg.add("app.rate-limit.webhook-per-minute", () -> "1000");
         reg.add("app.shipment.auto-release-enabled", () -> "false");
+        reg.add("app.shipment.allow-short-inspection", () -> "true");
         reg.add("app.shipment.min-inspection-window-seconds", () -> "1");
         reg.add("app.shipment.webhook-secret", () -> "it-webhook-secret-value-at-least-32b");
     }
@@ -353,8 +355,8 @@ class SplitGridIntegrationIT {
             "Remote portrait parcel",
             1_000_000L,
             List.of(
-                new ContractDtos.MilestoneInput(500_000L, "Portrait dispatch batch 1", base, VerificationMode.SHIPPED_PARCEL),
-                new ContractDtos.MilestoneInput(500_000L, "Portrait parcel batch 2", base.plus(2, ChronoUnit.DAYS), VerificationMode.SHIPPED_PARCEL)
+                new ContractDtos.MilestoneInput(500_000L, "Portrait dispatch batch 1", base, VerificationMode.SHIPPED_PARCEL, 60L),
+                new ContractDtos.MilestoneInput(500_000L, "Portrait parcel batch 2", base.plus(2, ChronoUnit.DAYS), VerificationMode.SHIPPED_PARCEL, 1L)
             )
         );
         UUID cid = contractService.create(client, UUID.randomUUID(), portraitReq).receipt().contractId();
@@ -374,20 +376,20 @@ class SplitGridIntegrationIT {
             .extracting(e -> ((ApiException) e).code())
             .isEqualTo(ApiErrorCode.STATE_CONFLICT);
 
-        // Dispatch both milestones with tracking numbers.
+        // Dispatch both milestones with tracking numbers (inspection window is locked from contract terms).
         shipmentService.shipMilestone(worker, m1, UUID.randomUUID(),
-            new ShipmentDtos.ShipMilestoneRequest("India Post", "EK123456789IN", "Foam packed", 60L));
+            new ShipmentDtos.ShipMilestoneRequest("India Post", "EK123456789IN", "Foam packed"));
         shipmentService.shipMilestone(worker, m2, UUID.randomUUID(),
-            new ShipmentDtos.ShipMilestoneRequest("BlueDart", "BD987654321IN", "Bubble wrap", 1L));
+            new ShipmentDtos.ShipMilestoneRequest("BlueDart", "BD987654321IN", "Bubble wrap"));
 
         // Signed courier webhook marks M1 DELIVERED; replay returns replayed=true.
         byte[] hookBody = ("{\"eventId\":\"evt-m1-deliv\",\"milestoneId\":\"" + m1
             + "\",\"trackingNumber\":\"EK123456789IN\",\"status\":\"DELIVERED\"}").getBytes(StandardCharsets.UTF_8);
         String sig = CourierSignatureVerifier.sign(hookBody, "it-webhook-secret-value-at-least-32b");
-        CommandOutcome hook1 = shipmentService.processCourierWebhook(hookBody, sig);
+        CommandOutcome hook1 = shipmentService.processCourierWebhook(hookBody, sig, "127.0.0.1");
         assertThat(hook1.receipt().milestoneStatus()).isEqualTo("DELIVERED_PENDING_INSPECTION");
         assertThat(hook1.replayed()).isFalse();
-        assertThat(shipmentService.processCourierWebhook(hookBody, sig).replayed()).isTrue();
+        assertThat(shipmentService.processCourierWebhook(hookBody, sig, "127.0.0.1").replayed()).isTrue();
 
         // Client confirms M1 without QR.
         CommandOutcome confirm = shipmentService.confirmDelivery(client, m1, UUID.randomUUID(),
@@ -411,14 +413,14 @@ class SplitGridIntegrationIT {
             SeedCommand.WORKER_ID,
             "Lost parcel check",
             300_000L,
-            List.of(new ContractDtos.MilestoneInput(300_000L, "Framed canvas parcel", base, VerificationMode.SHIPPED_PARCEL))
+            List.of(new ContractDtos.MilestoneInput(300_000L, "Framed canvas parcel", base, VerificationMode.SHIPPED_PARCEL, 60L))
         );
         UUID lostCid = contractService.create(client, UUID.randomUUID(), lostReq).receipt().contractId();
         contractService.accept(worker, lostCid, UUID.randomUUID());
         contractService.fund(client, lostCid, UUID.randomUUID());
         UUID lm = contractService.get(client, lostCid).milestones().get(0).id();
         shipmentService.shipMilestone(worker, lm, UUID.randomUUID(),
-            new ShipmentDtos.ShipMilestoneRequest("Delhivery", "DL11223344", null, 60L));
+            new ShipmentDtos.ShipMilestoneRequest("Delhivery", "DL11223344", null));
         shipmentService.recordCourierEventAsAdmin(admin, lm, UUID.randomUUID(),
             new ShipmentDtos.CourierEventRequest("evt-lost-1", ShipmentEnums.CourierEventStatus.LOST));
         UUID did = disputeService.open(client, lm, UUID.randomUUID(),

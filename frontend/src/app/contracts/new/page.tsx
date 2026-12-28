@@ -15,6 +15,7 @@ interface DraftMilestone {
   criteria: string;
   dueLocal: string;
   verificationMode: VerificationMode;
+  inspectionWindowSeconds: number;
 }
 
 function futureLocalIso(daysAhead: number): string {
@@ -32,7 +33,13 @@ export default function NewContractPage() {
   const [title, setTitle] = useState('');
   const [totalInr, setTotalInr] = useState('');
   const [milestones, setMilestones] = useState<DraftMilestone[]>([
-    { amountInr: '', criteria: '', dueLocal: futureLocalIso(2), verificationMode: 'IN_PERSON_QR' },
+    {
+      amountInr: '',
+      criteria: '',
+      dueLocal: futureLocalIso(2),
+      verificationMode: 'IN_PERSON_QR',
+      inspectionWindowSeconds: 172800,
+    },
   ]);
   const [operationKey, setOperationKey] = useState<string>(() => newOperationKey());
   const [busy, setBusy] = useState(false);
@@ -72,9 +79,9 @@ export default function NewContractPage() {
     setTitle('Market delivery');
     setTotalInr('10000');
     setMilestones([
-      { amountInr: '3000', criteria: 'Receive 30 sealed crates', dueLocal: futureLocalIso(2), verificationMode: 'IN_PERSON_QR' },
-      { amountInr: '4000', criteria: 'Receive 40 sealed crates', dueLocal: futureLocalIso(3), verificationMode: 'IN_PERSON_QR' },
-      { amountInr: '3000', criteria: 'Receive 30 sealed crates', dueLocal: futureLocalIso(4), verificationMode: 'IN_PERSON_QR' },
+      { amountInr: '3000', criteria: 'Receive 30 sealed crates', dueLocal: futureLocalIso(2), verificationMode: 'IN_PERSON_QR', inspectionWindowSeconds: 172800 },
+      { amountInr: '4000', criteria: 'Receive 40 sealed crates', dueLocal: futureLocalIso(3), verificationMode: 'IN_PERSON_QR', inspectionWindowSeconds: 172800 },
+      { amountInr: '3000', criteria: 'Receive 30 sealed crates', dueLocal: futureLocalIso(4), verificationMode: 'IN_PERSON_QR', inspectionWindowSeconds: 172800 },
     ]);
     setOperationKey(newOperationKey());
     setError(null);
@@ -90,12 +97,14 @@ export default function NewContractPage() {
         criteria: 'Portrait sketch packed and delivered via tracked parcel',
         dueLocal: futureLocalIso(4),
         verificationMode: 'SHIPPED_PARCEL',
+        inspectionWindowSeconds: 172800,
       },
       {
         amountInr: '5000',
         criteria: 'Framed final portrait delivered via courier & inspected',
         dueLocal: futureLocalIso(7),
         verificationMode: 'SHIPPED_PARCEL',
+        inspectionWindowSeconds: 259200,
       },
     ]);
     setOperationKey(newOperationKey());
@@ -106,7 +115,13 @@ export default function NewContractPage() {
     if (milestones.length >= 10) return;
     setMilestones((prev) => [
       ...prev,
-      { amountInr: '', criteria: '', dueLocal: futureLocalIso(prev.length + 2), verificationMode: 'IN_PERSON_QR' },
+      {
+        amountInr: '',
+        criteria: '',
+        dueLocal: futureLocalIso(prev.length + 2),
+        verificationMode: 'IN_PERSON_QR',
+        inspectionWindowSeconds: 172800,
+      },
     ]);
   };
 
@@ -159,6 +174,9 @@ export default function NewContractPage() {
         criteria: crit,
         dueAt: new Date(dueMs).toISOString(),
         verificationMode: m.verificationMode,
+        ...(m.verificationMode === 'SHIPPED_PARCEL'
+          ? { inspectionWindowSeconds: m.inspectionWindowSeconds }
+          : {}),
       });
     }
     if (!parsed.derived.ok || parsed.derived.total !== parsed.totalRes.paise) {
@@ -366,6 +384,27 @@ export default function NewContractPage() {
                   />
                 </div>
               </div>
+              {m.verificationMode === 'SHIPPED_PARCEL' && (
+                <div className="mt-3">
+                  <label htmlFor={`m-window-${idx}`} className="mb-1 block text-[11px] font-semibold text-slate-600">
+                    Locked Inspection Window (immutable after acceptance)
+                  </label>
+                  <select
+                    id={`m-window-${idx}`}
+                    className="input-field"
+                    value={m.inspectionWindowSeconds}
+                    onChange={(e) => updateMilestone(idx, { inspectionWindowSeconds: Number(e.target.value) })}
+                  >
+                    <option value={86400}>24 hours</option>
+                    <option value={172800}>48 hours (default)</option>
+                    <option value={259200}>72 hours</option>
+                    <option value={604800}>7 days</option>
+                  </select>
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    Starts only after courier reports DELIVERED. Shorter demo windows require <code>SHIPMENT_ALLOW_SHORT_INSPECTION=true</code> on the backend.
+                  </p>
+                </div>
+              )}
               <div className="mt-3">
                 <label htmlFor={`m-crit-${idx}`} className="mb-1 block text-[11px] font-semibold text-slate-600">
                   Acceptance Criteria (1–500 chars)

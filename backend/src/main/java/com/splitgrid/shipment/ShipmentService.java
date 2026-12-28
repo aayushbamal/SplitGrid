@@ -98,14 +98,11 @@ public class ShipmentService {
             throw new ApiException(ApiErrorCode.INVALID_INPUT, "dispatchNote must be at most 500 characters.");
         }
 
-        int inspectionWindowSeconds = resolveInspectionWindow(req.inspectionWindowSeconds());
-
         String path = "/api/v1/milestones/" + milestoneId + "/ship";
         String hash = RequestFingerprint.of("POST", path)
             .field("courierName", courierName)
             .field("trackingNumber", trackingNumber)
             .field("dispatchNote", dispatchNote)
-            .field("inspectionWindowSeconds", inspectionWindowSeconds)
             .sha256Hex();
 
         CommandContext ctx = new CommandContext(actor, operationId, hash, "POST", path);
@@ -124,6 +121,12 @@ public class ShipmentService {
                 throw new ApiException(ApiErrorCode.STATE_CONFLICT, "Milestone must be PENDING to dispatch.");
             }
 
+            // Use the immutable inspection window agreed in the contract terms (never worker-supplied).
+            // Pre-V4 rows without a stored window fall back to the server-side safe default.
+            int lockedInspectionWindowSeconds = milestone.inspectionWindowSeconds() != null
+                ? milestone.inspectionWindowSeconds()
+                : props.resolveInspectionWindow(null);
+
             Timestamp dispatchedTs = jdbc.queryForObject(
                 """
                 INSERT INTO shipments (
@@ -139,7 +142,7 @@ public class ShipmentService {
                 trackingNumber,
                 dispatchNote,
                 actor.userId(),
-                inspectionWindowSeconds
+                lockedInspectionWindowSeconds
             );
             if (dispatchedTs == null) {
                 throw new IllegalStateException("Failed to insert shipment record.");
@@ -176,7 +179,8 @@ public class ShipmentService {
         return applyCourierEvent(actor, milestoneId, operationId, path, eventId, req.status(), null);
     }
 
-    public CommandOutcome processCourierWebhook(byte[] rawBody, String signatureHeader) {
+    public CommandOutcome processCourierWebhook(byte[] rawBody, String signatureHeader, String remoteAddr) {
+        rateLimiter.checkWebhookAllowed(remoteAddr);
         if (!CourierSignatureVerifier.isConfigured(props.webhookSecret())) {
             throw new ApiException(ApiErrorCode.RETRY_LATER, "Courier webhook secret is not configured.");
         }
@@ -491,21 +495,6 @@ public class ShipmentService {
             throw new ApiException(ApiErrorCode.STATE_CONFLICT, "Shipment record missing for milestone.");
         }
         return rows.get(0);
-    }
-
-    private int resolveInspectionWindow(Long requested) {
-        int min = Math.max(1, props.minInspectionWindowSeconds());
-        int max = Math.max(min, props.maxInspectionWindowSeconds());
-        if (requested == null) {
-            return Math.min(max, Math.max(min, props.defaultInspectionWindowSeconds()));
-        }
-        if (requested < min || requested > max) {
-            throw new ApiException(
-                ApiErrorCode.INVALID_INPUT,
-                "inspectionWindowSeconds must be between " + min + " and " + max + "."
-            );
-        }
-        return requested.intValue();
     }
 
     private String validateEventId(String raw) {

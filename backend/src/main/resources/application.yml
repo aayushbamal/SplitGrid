@@ -81,6 +81,7 @@ app:
     login-per-minute: ${RATE_LIMIT_LOGIN_PER_MIN:5}
     proof-per-minute: ${RATE_LIMIT_PROOF_PER_MIN:20}
     financial-per-minute: ${RATE_LIMIT_FINANCIAL_PER_MIN:120}
+    webhook-per-minute: ${RATE_LIMIT_WEBHOOK_PER_MIN:60}
   command:
     max-attempts: 4
     budget-millis: 8000
@@ -89,8 +90,9 @@ app:
     ttl-seconds: 120
   shipment:
     default-inspection-window-seconds: ${SHIPMENT_DEFAULT_INSPECTION_SECONDS:172800}
-    min-inspection-window-seconds: ${SHIPMENT_MIN_INSPECTION_SECONDS:10}
+    min-inspection-window-seconds: ${SHIPMENT_MIN_INSPECTION_SECONDS:86400}
     max-inspection-window-seconds: ${SHIPMENT_MAX_INSPECTION_SECONDS:604800}
+    allow-short-inspection: ${SHIPMENT_ALLOW_SHORT_INSPECTION:false}
     auto-release-enabled: ${SHIPMENT_AUTO_RELEASE_ENABLED:true}
     auto-release-poll-millis: ${SHIPMENT_AUTO_RELEASE_POLL_MILLIS:5000}
     webhook-secret: ${COURIER_WEBHOOK_SECRET:}

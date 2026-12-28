@@ -12,8 +12,7 @@ public final class ShipmentDtos {
     public record ShipMilestoneRequest(
         @NotBlank @Size(max = 80) String courierName,
         @NotBlank @Size(min = 3, max = 80) String trackingNumber,
-        @Size(max = 500) String dispatchNote,
-        Long inspectionWindowSeconds
+        @Size(max = 500) String dispatchNote
     ) {}
 
     public record CourierEventRequest(

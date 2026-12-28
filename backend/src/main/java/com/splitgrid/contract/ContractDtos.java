@@ -22,23 +22,30 @@ public final class ContractDtos {
         @NotNull Long amountMinor,
         @NotBlank @Size(max = 500) String criteria,
         @NotNull Instant dueAt,
-        VerificationMode verificationMode
+        VerificationMode verificationMode,
+        Long inspectionWindowSeconds
     ) {
         @JsonCreator
         public MilestoneInput(
             @JsonProperty("amountMinor") Long amountMinor,
             @JsonProperty("criteria") String criteria,
             @JsonProperty("dueAt") Instant dueAt,
-            @JsonProperty("verificationMode") VerificationMode verificationMode
+            @JsonProperty("verificationMode") VerificationMode verificationMode,
+            @JsonProperty("inspectionWindowSeconds") Long inspectionWindowSeconds
         ) {
             this.amountMinor = amountMinor;
             this.criteria = criteria;
             this.dueAt = dueAt;
             this.verificationMode = verificationMode;
+            this.inspectionWindowSeconds = inspectionWindowSeconds;
+        }
+
+        public MilestoneInput(Long amountMinor, String criteria, Instant dueAt, VerificationMode verificationMode) {
+            this(amountMinor, criteria, dueAt, verificationMode, null);
         }
 
         public MilestoneInput(Long amountMinor, String criteria, Instant dueAt) {
-            this(amountMinor, criteria, dueAt, null);
+            this(amountMinor, criteria, dueAt, null, null);
         }
 
         public VerificationMode effectiveVerificationMode() {
@@ -76,6 +83,7 @@ public final class ContractDtos {
         Instant dueAt,
         String status,
         String verificationMode,
+        Integer inspectionWindowSeconds,
         UUID disputeId,
         ShipmentSummary shipment
     ) {}

@@ -57,6 +57,7 @@ export interface Milestone {
   dueAt: string;
   status: MilestoneStatus;
   verificationMode?: VerificationMode;
+  inspectionWindowSeconds?: number;
   disputeId?: string;
   shipment?: Shipment;
 }

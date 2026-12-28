@@ -75,6 +75,8 @@ public class ShipmentController {
         } catch (IOException ex) {
             throw new ApiException(ApiErrorCode.INVALID_INPUT, "Unable to read webhook request body.");
         }
-        return ContractController.toResponse(shipmentService.processCourierWebhook(rawBody, signature));
+        return ContractController.toResponse(
+            shipmentService.processCourierWebhook(rawBody, signature, request.getRemoteAddr())
+        );
     }
 }

@@ -13,6 +13,7 @@ import com.splitgrid.common.MoneyUtils;
 import com.splitgrid.common.PageResponse;
 import com.splitgrid.common.RateLimiterService;
 import com.splitgrid.common.ReceiptResponse;
+import com.splitgrid.config.AppProperties;
 import com.splitgrid.ledger.LedgerService;
 import java.sql.Timestamp;
 import java.time.Clock;
@@ -33,6 +34,7 @@ public class ContractService {
     private final CommandRunner commandRunner;
     private final LedgerService ledger;
     private final RateLimiterService rateLimiter;
+    private final AppProperties.ShipmentProps shipmentProps;
     private final Clock clock;
 
     public ContractService(
@@ -40,12 +42,14 @@ public class ContractService {
         CommandRunner commandRunner,
         LedgerService ledger,
         RateLimiterService rateLimiter,
+        AppProperties appProperties,
         Clock clock
     ) {
         this.jdbc = jdbc;
         this.commandRunner = commandRunner;
         this.ledger = ledger;
         this.rateLimiter = rateLimiter;
+        this.shipmentProps = appProperties.shipment();
         this.clock = clock;
     }
 
@@ -70,9 +74,20 @@ public class ContractService {
             }
             MoneyUtils.requireValidAmount(m.amountMinor(), "amountMinor");
             VerificationMode mode = m.effectiveVerificationMode();
+            Long lockedWindow = null;
+            if (mode == VerificationMode.SHIPPED_PARCEL) {
+                lockedWindow = (long) shipmentProps.resolveInspectionWindow(m.inspectionWindowSeconds());
+            } else if (m.inspectionWindowSeconds() != null) {
+                throw new ApiException(
+                    ApiErrorCode.INVALID_INPUT,
+                    "inspectionWindowSeconds is only allowed for SHIPPED_PARCEL milestones."
+                );
+            }
             amounts.add(m.amountMinor());
-            cleaned.add(new ContractDtos.MilestoneInput(m.amountMinor(), criteria, m.dueAt(), mode));
-            String modeSuffix = mode == VerificationMode.IN_PERSON_QR ? "" : "|" + mode.name();
+            cleaned.add(new ContractDtos.MilestoneInput(m.amountMinor(), criteria, m.dueAt(), mode, lockedWindow));
+            String modeSuffix = mode == VerificationMode.IN_PERSON_QR
+                ? ""
+                : "|" + mode.name() + "|" + lockedWindow;
             normalizedMilestones.add(m.amountMinor() + "|" + criteria + "|" + m.dueAt().toString() + modeSuffix);
         }
 
@@ -141,10 +156,16 @@ public class ContractService {
 
             for (int i = 0; i < cleaned.size(); i++) {
                 ContractDtos.MilestoneInput m = cleaned.get(i);
+                Integer windowSec = m.inspectionWindowSeconds() == null
+                    ? null
+                    : m.inspectionWindowSeconds().intValue();
                 int mRows = jdbc.update(
                     """
-                    INSERT INTO milestones (id, contract_id, position, amount_minor, criteria, due_at, status, verification_mode)
-                    VALUES (?, ?, ?, ?, ?, ?, 'PENDING', ?)
+                    INSERT INTO milestones (
+                      id, contract_id, position, amount_minor, criteria, due_at, status,
+                      verification_mode, inspection_window_seconds
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, 'PENDING', ?, ?)
                     """,
                     UUID.randomUUID(),
                     contractId,
@@ -152,7 +173,8 @@ public class ContractService {
                     m.amountMinor(),
                     m.criteria(),
                     Timestamp.from(m.dueAt()),
-                    m.effectiveVerificationMode().name()
+                    m.effectiveVerificationMode().name(),
+                    windowSec
                 );
                 if (mRows != 1) {
                     throw new IllegalStateException("Failed to insert milestone " + (i + 1));
@@ -448,7 +470,7 @@ public class ContractService {
     public LockedMilestone lockMilestone(UUID milestoneId, UUID expectedContractId) {
         var rows = jdbc.query(
             """
-            SELECT id, contract_id, position, amount_minor, status, verification_mode
+            SELECT id, contract_id, position, amount_minor, status, verification_mode, inspection_window_seconds
             FROM milestones
             WHERE id = ? AND contract_id = ?
             FOR UPDATE
@@ -459,7 +481,8 @@ public class ContractService {
                 rs.getInt("position"),
                 rs.getLong("amount_minor"),
                 rs.getString("status"),
-                rs.getString("verification_mode")
+                rs.getString("verification_mode"),
+                rs.getObject("inspection_window_seconds", Integer.class)
             ),
             milestoneId,
             expectedContractId
@@ -495,7 +518,8 @@ public class ContractService {
     private List<ContractDtos.MilestoneResponse> loadMilestones(UUID contractId) {
         return jdbc.query(
             """
-            SELECT m.id, m.position, m.criteria, m.amount_minor, m.due_at, m.status, m.verification_mode,
+            SELECT m.id, m.position, m.criteria, m.amount_minor, m.due_at, m.status,
+                   m.verification_mode, m.inspection_window_seconds AS locked_inspection_window_seconds,
                    d.id AS dispute_id,
                    s.courier_name, s.tracking_number, s.dispatch_note, s.delivery_status,
                    s.dispatched_at, s.delivered_at, s.inspection_expires_at, s.inspection_window_seconds,
@@ -529,6 +553,7 @@ public class ContractService {
                     rs.getTimestamp("due_at").toInstant(),
                     rs.getString("status"),
                     rs.getString("verification_mode"),
+                    rs.getObject("locked_inspection_window_seconds", Integer.class),
                     rs.getString("dispute_id") == null ? null : UUID.fromString(rs.getString("dispute_id")),
                     shipment
                 );
@@ -546,7 +571,13 @@ public class ContractService {
     public record LockedContract(UUID id, UUID clientId, UUID workerId, long totalMinor, String status) {}
 
     public record LockedMilestone(
-        UUID id, UUID contractId, int position, long amountMinor, String status, String verificationMode
+        UUID id,
+        UUID contractId,
+        int position,
+        long amountMinor,
+        String status,
+        String verificationMode,
+        Integer inspectionWindowSeconds
     ) {}
 
     private record ContractRow(

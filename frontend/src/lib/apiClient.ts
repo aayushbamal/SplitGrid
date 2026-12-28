@@ -60,6 +60,7 @@ export interface CreateContractPayload {
     criteria: string;
     dueAt: string;
     verificationMode?: VerificationMode;
+    inspectionWindowSeconds?: number;
   }>;
 }
 
@@ -67,7 +68,6 @@ export interface ShipMilestonePayload {
   courierName: string;
   trackingNumber: string;
   dispatchNote?: string;
-  inspectionWindowSeconds?: number;
 }
 
 async function request<T>(

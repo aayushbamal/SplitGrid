@@ -89,6 +89,7 @@ public class ReconciliationService {
            OR (m.status='REFUNDED' AND d.id IS NULL)
            OR (m.verification_mode='IN_PERSON_QR' AND (
                  s.milestone_id IS NOT NULL
+              OR m.inspection_window_seconds IS NOT NULL
               OR m.status IN ('IN_TRANSIT','DELIVERED_PENDING_INSPECTION')
               OR (m.status='RELEASED' AND d.id IS NULL AND p.consumed_at IS NULL)
            ))
@@ -96,6 +97,7 @@ public class ReconciliationService {
                  p.milestone_id IS NOT NULL
               OR m.status='SUBMITTED'
               OR (m.status='PENDING' AND s.milestone_id IS NOT NULL)
+              OR (m.inspection_window_seconds IS NOT NULL AND s.milestone_id IS NOT NULL AND s.inspection_window_seconds<>m.inspection_window_seconds)
               OR (m.status='IN_TRANSIT' AND (s.milestone_id IS NULL OR s.delivery_status NOT IN ('IN_TRANSIT','LOST','RTO') OR s.confirmed_at IS NOT NULL))
               OR (m.status='DELIVERED_PENDING_INSPECTION' AND (s.milestone_id IS NULL OR s.delivery_status<>'DELIVERED' OR s.delivered_at IS NULL OR s.inspection_expires_at IS NULL OR s.confirmed_at IS NOT NULL))
               OR (m.status='RELEASED' AND d.id IS NULL AND (s.milestone_id IS NULL OR s.delivery_status<>'DELIVERED' OR s.confirmed_at IS NULL OR s.release_source NOT IN ('CLIENT_CONFIRM','AUTO_RELEASE')))

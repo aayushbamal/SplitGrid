@@ -95,7 +95,6 @@ export default function ContractDetailPage() {
   const [courierName, setCourierName] = useState('India Post');
   const [trackingNumber, setTrackingNumber] = useState('');
   const [dispatchNote, setDispatchNote] = useState('');
-  const [inspectionWindowSeconds, setInspectionWindowSeconds] = useState(172800);
   const [shipKey, setShipKey] = useState('');
 
   // Confirm shipped parcel delivery modal state (client, SHIPPED_PARCEL)
@@ -310,7 +309,6 @@ export default function ContractDetailPage() {
     setCourierName('India Post');
     setTrackingNumber('');
     setDispatchNote('');
-    setInspectionWindowSeconds(172800);
     setShipKey(newOperationKey());
     setBannerError(null);
   };
@@ -334,7 +332,6 @@ export default function ContractDetailPage() {
       courierName: cleanCourier,
       trackingNumber: cleanTracking,
       ...(cleanNote ? { dispatchNote: cleanNote } : {}),
-      inspectionWindowSeconds,
     };
     setBusyAction(`ship-${milestoneId}`);
     setBannerError(null);
@@ -564,6 +561,11 @@ export default function ContractDetailPage() {
                       </div>
                       <p className="text-sm font-medium text-slate-900">{m.criteria}</p>
                       <p className="font-mono text-[11px] text-slate-500">{m.id}</p>
+                      {isShippedMode && m.inspectionWindowSeconds && (
+                        <p className="text-[11px] text-slate-600">
+                          Locked inspection window: <span className="font-semibold">{Math.round(m.inspectionWindowSeconds / 3600) >= 1 ? `${Math.round(m.inspectionWindowSeconds / 3600)}h` : `${m.inspectionWindowSeconds}s`}</span> (agreed in contract terms)
+                        </p>
+                      )}
                       {m.status === 'DISPUTED' && (
                         <p className="text-xs font-medium text-red-700">
                           Funds held inside escrow pending admin review (case {m.disputeId?.slice(0, 8)}…). Other milestones stay independent.
@@ -858,20 +860,14 @@ export default function ContractDetailPage() {
                 required
               />
             </div>
-            <div>
-              <label htmlFor="ship-window" className="mb-1 block text-xs font-semibold text-slate-700">
-                Inspection Window (after courier DELIVERED)
-              </label>
-              <select
-                id="ship-window"
-                className="input-field"
-                value={inspectionWindowSeconds}
-                onChange={(e) => setInspectionWindowSeconds(Number(e.target.value))}
-              >
-                <option value={172800}>48 hours (default)</option>
-                <option value={259200}>72 hours</option>
-                <option value={30}>30 seconds (lab demo auto-release)</option>
-              </select>
+            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
+              <strong>Locked inspection window:</strong>{' '}
+              {shipMilestone.inspectionWindowSeconds
+                ? Math.round(shipMilestone.inspectionWindowSeconds / 3600) >= 1
+                  ? `${Math.round(shipMilestone.inspectionWindowSeconds / 3600)} hours`
+                  : `${shipMilestone.inspectionWindowSeconds} seconds`
+                : '48 hours (default)'}{' '}
+              — set in immutable contract terms and cannot be shortened at dispatch.
             </div>
             <div>
               <label htmlFor="ship-note" className="mb-1 block text-xs font-semibold text-slate-700">

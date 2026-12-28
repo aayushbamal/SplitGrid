@@ -14,14 +14,17 @@ import org.springframework.stereotype.Component;
 
 /**
  * Anti-ghosting worker for SHIPPED_PARCEL milestones.
- * Polls for delivered shipments whose inspection window expired without client confirmation
- * or dispute, then releases funds through ShipmentService.autoReleaseExpired (deterministic
- * idempotency key + ISOLATION_SERIALIZABLE + uq_settlement).
+ * Polls a bounded batch of due shipments whose inspection window expired without client
+ * confirmation or dispute, continuing past any row that defers or fails to avoid
+ * head-of-line blocking. Releases funds via ShipmentService.autoReleaseExpired
+ * (deterministic idempotency key + ISOLATION_SERIALIZABLE + uq_settlement).
  */
 @Component
 @Profile("!migrate & !seed")
 @ConditionalOnProperty(name = "app.shipment.auto-release-enabled", havingValue = "true")
 public class InspectionAutoReleaseWorker {
+
+    static final int BATCH_LIMIT = 10;
 
     private static final Logger log = LoggerFactory.getLogger(InspectionAutoReleaseWorker.class);
 
@@ -35,12 +38,13 @@ public class InspectionAutoReleaseWorker {
 
     @Scheduled(fixedDelayString = "${app.shipment.auto-release-poll-millis:5000}", initialDelay = 5000)
     public void pollAndRelease() {
-        processOneDueShipment();
+        processDueShipments();
     }
 
-    public boolean processOneDueShipment() {
+    public int processDueShipments() {
+        List<UUID> due;
         try {
-            List<UUID> due = jdbc.query(
+            due = jdbc.query(
                 """
                 SELECT s.milestone_id
                 FROM shipments s
@@ -51,28 +55,33 @@ public class InspectionAutoReleaseWorker {
                   AND s.confirmed_at IS NULL
                   AND s.inspection_expires_at <= clock_timestamp()
                 ORDER BY s.inspection_expires_at ASC
-                LIMIT 1
+                LIMIT ?
                 """,
-                (rs, i) -> UUID.fromString(rs.getString(1))
+                (rs, i) -> UUID.fromString(rs.getString(1)),
+                BATCH_LIMIT
             );
-            if (due.isEmpty()) {
-                return false;
-            }
-            UUID milestoneId = due.get(0);
-            shipmentService.autoReleaseExpired(milestoneId);
-            log.info("shipment_auto_released milestoneId={}", milestoneId);
-            return true;
-        } catch (ApiException ex) {
-            if (ex.code() == ApiErrorCode.STATE_CONFLICT) {
-                // Client confirmed or disputed concurrently; safe skip.
-                log.info("shipment_auto_release_skipped reason={}", ex.getMessage());
-                return false;
-            }
-            log.warn("shipment_auto_release_deferred code={}", ex.code());
-            return false;
         } catch (Exception ex) {
-            log.warn("shipment_auto_release_error type={}", ex.getClass().getSimpleName());
-            return false;
+            log.warn("shipment_auto_release_poll_error type={}", ex.getClass().getSimpleName());
+            return 0;
         }
+
+        int released = 0;
+        for (UUID milestoneId : due) {
+            try {
+                shipmentService.autoReleaseExpired(milestoneId);
+                released++;
+                log.info("shipment_auto_released milestoneId={}", milestoneId);
+            } catch (ApiException ex) {
+                if (ex.code() == ApiErrorCode.STATE_CONFLICT) {
+                    // Client confirmed or disputed concurrently; continue to remaining due shipments.
+                    log.info("shipment_auto_release_skipped milestoneId={} reason={}", milestoneId, ex.getMessage());
+                } else {
+                    log.warn("shipment_auto_release_deferred milestoneId={} code={}", milestoneId, ex.code());
+                }
+            } catch (Exception ex) {
+                log.warn("shipment_auto_release_error milestoneId={} type={}", milestoneId, ex.getClass().getSimpleName());
+            }
+        }
+        return released;
     }
 }

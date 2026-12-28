@@ -8,7 +8,8 @@ import org.springframework.stereotype.Service;
 
 /**
  * Bounded per-minute fixed-window rate limiter matching SECURITY.md defaults:
- * login 5/min per account+source, proof 20/min per actor, financial 120/min per actor.
+ * login 5/min per account+source, proof 20/min per actor, financial 120/min per actor,
+ * courier webhook 60/min per source address.
  */
 @Service
 public class RateLimiterService {
@@ -36,6 +37,10 @@ public class RateLimiterService {
 
     public void checkFinancialAllowed(String actorId) {
         enforce("fin:" + actorId, props.financialPerMinute());
+    }
+
+    public void checkWebhookAllowed(String remoteAddr) {
+        enforce("webhook:" + (remoteAddr == null ? "unknown" : remoteAddr), props.webhookPerMinute());
     }
 
     private void enforce(String key, int maxPerMinute) {

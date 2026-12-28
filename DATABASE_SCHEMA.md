@@ -297,3 +297,9 @@ Run Flyway once before starting the application, with migrations in version orde
 - Seeds disabled internal actor `system@splitgrid.internal` (`00000000-0000-4000-8000-0000000000ff`, `enabled = FALSE`, `password_hash = '!DISABLED!'`) for deterministic `AUTO_RELEASE` and signed courier webhook audit/idempotency attribution.
 - Runtime grants (`01_runtime_grants.sql`) give `sg_app` `SELECT`/`INSERT` on `shipments` and column-specific `UPDATE` only on `(delivery_status, last_event_id, delivered_at, inspection_expires_at, confirmed_at, release_source)`.
 - `ReconciliationService` (`Q3` and `Q4`) includes `IN_TRANSIT` and `DELIVERED_PENDING_INSPECTION` in held/unsettled checks, prohibits `delivery_proofs` ↔ `shipments` cross-contamination, enforces `AUTO_RELEASE` only after `inspection_expires_at`, and forbids `confirmed_at` on disputed/refunded shipments.
+
+## V4 · Immutable Inspection Window (`V4__lock_inspection_window.sql`)
+
+- Adds nullable `milestones.inspection_window_seconds INTEGER CHECK (inspection_window_seconds IS NULL OR inspection_window_seconds > 0)` (immutable because `sg_app` holds `UPDATE (status)` only on `milestones`).
+- `SHIPPED_PARCEL` contracts lock the client-agreed window at creation (minimum `86400`s unless `SHIPMENT_ALLOW_SHORT_INSPECTION=true`); `/ship` no longer accepts a worker-supplied window. Pre-V4 `NULL` rows fall back to the server-side safe default.
+- `Q4` additionally rejects any `IN_PERSON_QR` milestone with a non-null `inspection_window_seconds` and any `SHIPPED_PARCEL` shipment whose `inspection_window_seconds` differs from its locked milestone value.

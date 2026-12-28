@@ -14,6 +14,7 @@ import com.splitgrid.config.AppProperties;
 import com.splitgrid.contract.ContractService;
 import com.splitgrid.contract.ContractStatus;
 import com.splitgrid.contract.MilestoneStatus;
+import com.splitgrid.contract.VerificationMode;
 import com.splitgrid.ledger.LedgerService;
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -69,6 +70,9 @@ public class ProofService {
 
         if (!ContractStatus.ACTIVE.name().equals(contract.status())) {
             throw new ApiException(ApiErrorCode.STATE_CONFLICT, "Contract must be ACTIVE to issue delivery proof.");
+        }
+        if (!VerificationMode.IN_PERSON_QR.name().equals(milestone.verificationMode())) {
+            throw new ApiException(ApiErrorCode.STATE_CONFLICT, "QR proof is only supported for IN_PERSON_QR milestones.");
         }
         if (!MilestoneStatus.SUBMITTED.name().equals(milestone.status())) {
             throw new ApiException(ApiErrorCode.STATE_CONFLICT, "Milestone must be SUBMITTED to issue delivery proof.");
@@ -140,6 +144,9 @@ public class ProofService {
 
             if (!ContractStatus.ACTIVE.name().equals(contract.status())) {
                 throw new ApiException(ApiErrorCode.STATE_CONFLICT, "Contract is not ACTIVE.");
+            }
+            if (!VerificationMode.IN_PERSON_QR.name().equals(milestone.verificationMode())) {
+                throw new ApiException(ApiErrorCode.STATE_CONFLICT, "Use confirm-delivery for SHIPPED_PARCEL milestones.");
             }
             // Check SUBMITTED state BEFORE validating proof token (API_SPECIFICATION.md rule).
             if (!MilestoneStatus.SUBMITTED.name().equals(milestone.status())) {

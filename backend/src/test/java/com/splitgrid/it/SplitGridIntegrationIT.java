@@ -10,6 +10,7 @@ import com.splitgrid.common.ApiErrorCode;
 import com.splitgrid.common.ApiException;
 import com.splitgrid.contract.ContractDtos;
 import com.splitgrid.contract.ContractService;
+import com.splitgrid.contract.VerificationMode;
 import com.splitgrid.dispute.DisputeDtos;
 import com.splitgrid.dispute.DisputeEnums;
 import com.splitgrid.dispute.DisputeService;
@@ -17,7 +18,12 @@ import com.splitgrid.proof.ProofDtos;
 import com.splitgrid.proof.ProofService;
 import com.splitgrid.reliability.OutboxWorker;
 import com.splitgrid.reliability.ReconciliationService;
+import com.splitgrid.shipment.CourierSignatureVerifier;
+import com.splitgrid.shipment.ShipmentDtos;
+import com.splitgrid.shipment.ShipmentEnums;
+import com.splitgrid.shipment.ShipmentService;
 import com.splitgrid.tools.SeedCommand;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
@@ -67,6 +73,9 @@ class SplitGridIntegrationIT {
         reg.add("app.rate-limit.login-per-minute", () -> "1000");
         reg.add("app.rate-limit.proof-per-minute", () -> "1000");
         reg.add("app.rate-limit.financial-per-minute", () -> "1000");
+        reg.add("app.shipment.auto-release-enabled", () -> "false");
+        reg.add("app.shipment.min-inspection-window-seconds", () -> "1");
+        reg.add("app.shipment.webhook-secret", () -> "it-webhook-secret-value-at-least-32b");
     }
 
     @BeforeAll
@@ -82,6 +91,7 @@ class SplitGridIntegrationIT {
     @Autowired ContractService contractService;
     @Autowired ProofService proofService;
     @Autowired DisputeService disputeService;
+    @Autowired ShipmentService shipmentService;
     @Autowired ReconciliationService reconciliation;
     @Autowired OutboxWorker outboxWorker;
 
@@ -100,10 +110,11 @@ class SplitGridIntegrationIT {
         jdbc.update("DELETE FROM idempotency_keys");
         jdbc.update("DELETE FROM disputes");
         jdbc.update("DELETE FROM delivery_proofs");
+        jdbc.update("DELETE FROM shipments");
         jdbc.update("DELETE FROM milestones");
         jdbc.update("DELETE FROM accounts");
         jdbc.update("DELETE FROM contracts");
-        jdbc.update("DELETE FROM users");
+        jdbc.update("DELETE FROM users WHERE email <> '" + SeedCommand.SYSTEM_EMAIL + "'");
 
         var enc = Argon2PasswordEncoder.defaultsForSpringSecurity_v5_8();
         jdbc.update("INSERT INTO users VALUES (?, 'client@example.test', ?, 'CLIENT', TRUE)", SeedCommand.CLIENT_ID, enc.encode("pw-c"));
@@ -331,5 +342,91 @@ class SplitGridIntegrationIT {
         jdbc.update("INSERT INTO idempotency_keys (actor_id, operation_id, request_hash, http_status, response_body) VALUES (?, ?, 'hash', NULL, NULL)",
             SeedCommand.CLIENT_ID, UUID.randomUUID());
         assertThat(reconciliation.runAndPersist().counts().Q6()).isGreaterThanOrEqualTo(1);
+    }
+
+    @Test
+    void shippedParcelLifecycleAutoReleaseWebhookReplayAndLostDispute() throws Exception {
+        ensureSeededFresh();
+        Instant base = Instant.now().plus(3, ChronoUnit.DAYS);
+        ContractDtos.CreateContractRequest portraitReq = new ContractDtos.CreateContractRequest(
+            SeedCommand.WORKER_ID,
+            "Remote portrait parcel",
+            1_000_000L,
+            List.of(
+                new ContractDtos.MilestoneInput(500_000L, "Portrait dispatch batch 1", base, VerificationMode.SHIPPED_PARCEL),
+                new ContractDtos.MilestoneInput(500_000L, "Portrait parcel batch 2", base.plus(2, ChronoUnit.DAYS), VerificationMode.SHIPPED_PARCEL)
+            )
+        );
+        UUID cid = contractService.create(client, UUID.randomUUID(), portraitReq).receipt().contractId();
+        contractService.accept(worker, cid, UUID.randomUUID());
+        contractService.fund(client, cid, UUID.randomUUID());
+        List<ContractDtos.MilestoneResponse> ms = contractService.get(client, cid).milestones();
+        UUID m1 = ms.get(0).id();
+        UUID m2 = ms.get(1).id();
+
+        // QR endpoints reject SHIPPED_PARCEL milestones cleanly.
+        assertThatThrownBy(() -> contractService.submitMilestone(worker, m1, UUID.randomUUID()))
+            .isInstanceOf(ApiException.class)
+            .extracting(e -> ((ApiException) e).code())
+            .isEqualTo(ApiErrorCode.STATE_CONFLICT);
+        assertThatThrownBy(() -> proofService.issueQr(worker, m1))
+            .isInstanceOf(ApiException.class)
+            .extracting(e -> ((ApiException) e).code())
+            .isEqualTo(ApiErrorCode.STATE_CONFLICT);
+
+        // Dispatch both milestones with tracking numbers.
+        shipmentService.shipMilestone(worker, m1, UUID.randomUUID(),
+            new ShipmentDtos.ShipMilestoneRequest("India Post", "EK123456789IN", "Foam packed", 60L));
+        shipmentService.shipMilestone(worker, m2, UUID.randomUUID(),
+            new ShipmentDtos.ShipMilestoneRequest("BlueDart", "BD987654321IN", "Bubble wrap", 1L));
+
+        // Signed courier webhook marks M1 DELIVERED; replay returns replayed=true.
+        byte[] hookBody = ("{\"eventId\":\"evt-m1-deliv\",\"milestoneId\":\"" + m1
+            + "\",\"trackingNumber\":\"EK123456789IN\",\"status\":\"DELIVERED\"}").getBytes(StandardCharsets.UTF_8);
+        String sig = CourierSignatureVerifier.sign(hookBody, "it-webhook-secret-value-at-least-32b");
+        CommandOutcome hook1 = shipmentService.processCourierWebhook(hookBody, sig);
+        assertThat(hook1.receipt().milestoneStatus()).isEqualTo("DELIVERED_PENDING_INSPECTION");
+        assertThat(hook1.replayed()).isFalse();
+        assertThat(shipmentService.processCourierWebhook(hookBody, sig).replayed()).isTrue();
+
+        // Client confirms M1 without QR.
+        CommandOutcome confirm = shipmentService.confirmDelivery(client, m1, UUID.randomUUID(),
+            new ShipmentDtos.ConfirmDeliveryRequest(true));
+        assertThat(confirm.receipt().milestoneStatus()).isEqualTo("RELEASED");
+        assertThat(confirm.receipt().amountMinor()).isEqualTo(500_000L);
+
+        // Admin marks M2 DELIVERED with 1s inspection window; wait and run auto-release.
+        shipmentService.recordCourierEventAsAdmin(admin, m2, UUID.randomUUID(),
+            new ShipmentDtos.CourierEventRequest("evt-m2-deliv", ShipmentEnums.CourierEventStatus.DELIVERED));
+        Thread.sleep(1200L);
+        CommandOutcome autoRel = shipmentService.autoReleaseExpired(m2);
+        assertThat(autoRel.receipt().contractStatus()).isEqualTo("CLOSED");
+        assertThat(autoRel.receipt().milestoneStatus()).isEqualTo("RELEASED");
+        assertThat(shipmentService.autoReleaseExpired(m2).replayed()).isTrue();
+
+        assertThat(reconciliation.runAndPersist().violationCount()).isZero();
+
+        // Verify LOST shipment can be disputed and refunded cleanly.
+        ContractDtos.CreateContractRequest lostReq = new ContractDtos.CreateContractRequest(
+            SeedCommand.WORKER_ID,
+            "Lost parcel check",
+            300_000L,
+            List.of(new ContractDtos.MilestoneInput(300_000L, "Framed canvas parcel", base, VerificationMode.SHIPPED_PARCEL))
+        );
+        UUID lostCid = contractService.create(client, UUID.randomUUID(), lostReq).receipt().contractId();
+        contractService.accept(worker, lostCid, UUID.randomUUID());
+        contractService.fund(client, lostCid, UUID.randomUUID());
+        UUID lm = contractService.get(client, lostCid).milestones().get(0).id();
+        shipmentService.shipMilestone(worker, lm, UUID.randomUUID(),
+            new ShipmentDtos.ShipMilestoneRequest("Delhivery", "DL11223344", null, 60L));
+        shipmentService.recordCourierEventAsAdmin(admin, lm, UUID.randomUUID(),
+            new ShipmentDtos.CourierEventRequest("evt-lost-1", ShipmentEnums.CourierEventStatus.LOST));
+        UUID did = disputeService.open(client, lm, UUID.randomUUID(),
+            new DisputeDtos.OpenDisputeRequest(DisputeEnums.Reason.MISSING_ITEMS, "Courier marked parcel LOST")).receipt().disputeId();
+        CommandOutcome refund = disputeService.resolve(admin, did, UUID.randomUUID(),
+            new DisputeDtos.ResolveDisputeRequest(DisputeEnums.Decision.REFUND, "Confirmed lost in transit"));
+        assertThat(refund.receipt().milestoneStatus()).isEqualTo("REFUNDED");
+        assertThat(refund.receipt().contractStatus()).isEqualTo("CLOSED");
+        assertThat(reconciliation.runAndPersist().violationCount()).isZero();
     }
 }

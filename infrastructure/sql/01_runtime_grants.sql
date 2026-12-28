@@ -22,7 +22,8 @@ GRANT SELECT ON TABLE
   audit_logs,
   reconciliation_runs,
   outbox_events,
-  delivered_events
+  delivered_events,
+  shipments
 TO sg_app;
 
 -- Inserts allowed at runtime (no INSERT on users, no DELETE anywhere)
@@ -38,7 +39,8 @@ GRANT INSERT ON TABLE
   audit_logs,
   reconciliation_runs,
   outbox_events,
-  delivered_events
+  delivered_events,
+  shipments
 TO sg_app;
 
 -- Column-specific UPDATE grants only
@@ -49,6 +51,7 @@ GRANT UPDATE (token_digest, issued_by, expires_at, consumed_at, revoked_at) ON T
 GRANT UPDATE (status, decision, resolved_by, resolution_note, resolved_at) ON TABLE disputes TO sg_app;
 GRANT UPDATE (http_status, response_body) ON TABLE idempotency_keys TO sg_app;
 GRANT UPDATE (attempts, next_try_at, delivered_at) ON TABLE outbox_events TO sg_app;
+GRANT UPDATE (delivery_status, last_event_id, delivered_at, inspection_expires_at, confirmed_at, release_source) ON TABLE shipments TO sg_app;
 
 -- Enforce that sg_app may only create zero-opening ESCROW accounts, never WALLET accounts.
 CREATE OR REPLACE FUNCTION enforce_runtime_account_insert()

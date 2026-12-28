@@ -37,6 +37,8 @@ public class SeedCommand implements ApplicationRunner {
     public static final UUID WORKER_ID = UUID.fromString("00000000-0000-4000-8000-000000000002");
     public static final UUID ADMIN_ID = UUID.fromString("00000000-0000-4000-8000-000000000003");
     public static final UUID OTHER_ID = UUID.fromString("00000000-0000-4000-8000-000000000004");
+    public static final UUID SYSTEM_ID = UUID.fromString("00000000-0000-4000-8000-0000000000ff");
+    public static final String SYSTEM_EMAIL = "system@splitgrid.internal";
 
     public static final UUID CLIENT_WALLET_ID = UUID.fromString("00000000-0000-4000-9000-000000000001");
     public static final UUID WORKER_WALLET_ID = UUID.fromString("00000000-0000-4000-9000-000000000002");
@@ -73,7 +75,7 @@ public class SeedCommand implements ApplicationRunner {
         try (Connection conn = DriverManager.getConnection(seedProps.jdbcUrl(), seedProps.user(), seedProps.password())) {
             conn.setAutoCommit(false);
             try {
-                int userCount = queryCount(conn, "SELECT COUNT(*) FROM users");
+                int userCount = queryCount(conn, "SELECT COUNT(*) FROM users WHERE email <> '" + SYSTEM_EMAIL + "'");
                 int accountCount = queryCount(conn, "SELECT COUNT(*) FROM accounts");
 
                 if (userCount == 0 && accountCount == 0) {

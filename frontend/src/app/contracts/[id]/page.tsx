@@ -13,6 +13,9 @@ import {
   ShieldCheck,
   Scale,
   Send,
+  Package,
+  Truck,
+  Clock,
 } from 'lucide-react';
 import {
   ApiClientError,
@@ -37,6 +40,23 @@ import { QrDisplay } from '@/components/QrDisplay';
 import { QrScanner } from '@/components/QrScanner';
 
 const LIFECYCLE_STEPS = ['CREATED', 'ACCEPTED', 'ACTIVE', 'CLOSED'] as const;
+
+function InspectionCountdown({ expiresAt }: { expiresAt: string }) {
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+  const remainingSec = Math.max(0, Math.ceil((Date.parse(expiresAt) - nowMs) / 1000));
+  if (remainingSec <= 0) {
+    return <span className="font-semibold text-[#0a684e]">Window expired — eligible for automatic release</span>;
+  }
+  const hrs = Math.floor(remainingSec / 3600);
+  const mins = Math.floor((remainingSec % 3600) / 60);
+  const secs = remainingSec % 60;
+  const formatted = hrs > 0 ? `${hrs}h ${mins}m ${secs}s` : mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
+  return <span className="font-mono font-semibold text-amber-900 tabular">{formatted} remaining</span>;
+}
 
 export default function ContractDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -69,6 +89,18 @@ export default function ContractDetailPage() {
   const [disputeReason, setDisputeReason] = useState<DisputeReason>('MISSING_ITEMS');
   const [disputeDetails, setDisputeDetails] = useState('');
   const [disputeKey, setDisputeKey] = useState('');
+
+  // Ship parcel modal state (worker, SHIPPED_PARCEL)
+  const [shipMilestone, setShipMilestone] = useState<Milestone | null>(null);
+  const [courierName, setCourierName] = useState('India Post');
+  const [trackingNumber, setTrackingNumber] = useState('');
+  const [dispatchNote, setDispatchNote] = useState('');
+  const [inspectionWindowSeconds, setInspectionWindowSeconds] = useState(172800);
+  const [shipKey, setShipKey] = useState('');
+
+  // Confirm shipped parcel delivery modal state (client, SHIPPED_PARCEL)
+  const [confirmDeliveryMilestone, setConfirmDeliveryMilestone] = useState<Milestone | null>(null);
+  const [confirmDeliveryKey, setConfirmDeliveryKey] = useState('');
 
   // Last receipt retained in memory for same-key inspection
   const [lastReceipt, setLastReceipt] = useState<{ receipt: Receipt; replayed: boolean } | null>(null);
@@ -273,11 +305,94 @@ export default function ContractDetailPage() {
     }
   };
 
+  const openShipModal = (m: Milestone) => {
+    setShipMilestone(m);
+    setCourierName('India Post');
+    setTrackingNumber('');
+    setDispatchNote('');
+    setInspectionWindowSeconds(172800);
+    setShipKey(newOperationKey());
+    setBannerError(null);
+  };
+
+  const handleShipMilestone = async () => {
+    if (!shipMilestone) return;
+    const cleanCourier = courierName.trim();
+    const cleanTracking = trackingNumber.trim();
+    const cleanNote = dispatchNote.trim();
+    if (!cleanCourier || cleanCourier.length > 80) {
+      setBannerError('Courier name must be 1 to 80 characters.');
+      return;
+    }
+    if (cleanTracking.length < 3 || cleanTracking.length > 80) {
+      setBannerError('AWB / tracking number must be 3 to 80 characters.');
+      return;
+    }
+    const key = shipKey;
+    const milestoneId = shipMilestone.id;
+    const payload = {
+      courierName: cleanCourier,
+      trackingNumber: cleanTracking,
+      ...(cleanNote ? { dispatchNote: cleanNote } : {}),
+      inspectionWindowSeconds,
+    };
+    setBusyAction(`ship-${milestoneId}`);
+    setBannerError(null);
+    setBannerSuccess(null);
+    try {
+      const res = await splitGridApi.shipMilestone(session.accessToken, milestoneId, key, payload);
+      await resolvePending(key);
+      setLastReceipt({ receipt: res.data, replayed: res.replayed });
+      setShipMilestone(null);
+      setBannerSuccess(`Parcel dispatched for M${shipMilestone.position} (${cleanCourier} · ${cleanTracking}). Awaiting courier delivery event.`);
+      await loadContract();
+    } catch (err) {
+      setShipMilestone(null);
+      await handleCommandError(err, key, milestoneId, 'SHIP', () =>
+        splitGridApi.shipMilestone(session.accessToken, milestoneId, key, payload)
+      );
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const openConfirmDeliveryModal = (m: Milestone) => {
+    setConfirmDeliveryMilestone(m);
+    setConfirmDeliveryKey(newOperationKey());
+    setBannerError(null);
+  };
+
+  const handleConfirmDelivery = async () => {
+    if (!confirmDeliveryMilestone) return;
+    const key = confirmDeliveryKey;
+    const milestoneId = confirmDeliveryMilestone.id;
+    setBusyAction(`confirm-${milestoneId}`);
+    setBannerError(null);
+    setBannerSuccess(null);
+    try {
+      const res = await splitGridApi.confirmDelivery(session.accessToken, milestoneId, key);
+      await resolvePending(key);
+      setLastReceipt({ receipt: res.data, replayed: res.replayed });
+      setConfirmDeliveryMilestone(null);
+      setBannerSuccess(
+        `${res.replayed ? 'Replayed original receipt: ' : ''}Confirmed delivery and released ${formatPaiseToInr(res.data.amountMinor ?? 0)} for M${confirmDeliveryMilestone.position}. Tx ${res.data.transactionId}.`
+      );
+      await loadContract();
+    } catch (err) {
+      setConfirmDeliveryMilestone(null);
+      await handleCommandError(err, key, milestoneId, 'CONFIRM_DELIVERY', () =>
+        splitGridApi.confirmDelivery(session.accessToken, milestoneId, key)
+      );
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
   const handleCommandError = async (
     err: unknown,
     operationId: string,
     resourceId: string,
-    commandType: 'ACCEPT' | 'FUND' | 'SUBMIT' | 'VERIFY' | 'DISPUTE',
+    commandType: 'ACCEPT' | 'FUND' | 'SUBMIT' | 'VERIFY' | 'SHIP' | 'CONFIRM_DELIVERY' | 'DISPUTE',
     replayFn?: () => Promise<unknown>
   ) => {
     if (isUncertainOutcomeError(err)) {
@@ -429,6 +544,10 @@ export default function ContractDetailPage() {
             </h2>
             {contract.milestones.map((m) => {
               const proof = issuedProofs[m.id];
+              const isShippedMode = m.verificationMode === 'SHIPPED_PARCEL';
+              const isQrMode = !isShippedMode;
+              const disputable =
+                m.status === 'SUBMITTED' || m.status === 'IN_TRANSIT' || m.status === 'DELIVERED_PENDING_INSPECTION';
               return (
                 <div key={m.id} className="card p-5">
                   <div className="flex flex-col justify-between gap-4 md:flex-row md:items-start">
@@ -438,6 +557,7 @@ export default function ContractDetailPage() {
                           M{m.position}
                         </span>
                         <StatusBadge label={m.status} />
+                        <StatusBadge label={isShippedMode ? 'SHIPPED_PARCEL' : 'IN_PERSON_QR'} />
                         <span className="text-xs text-slate-500">
                           Target: {m.dueAt.slice(0, 10)} (informational)
                         </span>
@@ -454,7 +574,7 @@ export default function ContractDetailPage() {
                     <div className="flex flex-col items-start gap-2.5 md:items-end">
                       <div className="text-xl font-bold text-slate-900 tabular">{formatPaiseToInr(m.amountMinor)}</div>
                       <div className="flex flex-wrap gap-2">
-                        {isAssignedWorker && contract.status === 'ACTIVE' && m.status === 'PENDING' && (
+                        {isAssignedWorker && contract.status === 'ACTIVE' && isQrMode && m.status === 'PENDING' && (
                           <button
                             type="button"
                             onClick={() => handleSubmitMilestone(m)}
@@ -465,7 +585,18 @@ export default function ContractDetailPage() {
                             {busyAction === `submit-${m.id}` ? 'Submitting…' : 'Submit delivery'}
                           </button>
                         )}
-                        {isAssignedWorker && contract.status === 'ACTIVE' && m.status === 'SUBMITTED' && (
+                        {isAssignedWorker && contract.status === 'ACTIVE' && isShippedMode && m.status === 'PENDING' && (
+                          <button
+                            type="button"
+                            onClick={() => openShipModal(m)}
+                            disabled={busyAction !== null}
+                            className="btn-primary text-xs"
+                          >
+                            <Package className="h-3.5 w-3.5" />
+                            Dispatch & add tracking
+                          </button>
+                        )}
+                        {isAssignedWorker && contract.status === 'ACTIVE' && isQrMode && m.status === 'SUBMITTED' && (
                           <button
                             type="button"
                             onClick={() => handleIssueQr(m)}
@@ -476,7 +607,7 @@ export default function ContractDetailPage() {
                             {busyAction === `qr-${m.id}` ? 'Generating…' : proof ? 'Rotate QR' : 'Issue delivery QR'}
                           </button>
                         )}
-                        {isClientOwner && contract.status === 'ACTIVE' && m.status === 'SUBMITTED' && (
+                        {isClientOwner && contract.status === 'ACTIVE' && isQrMode && m.status === 'SUBMITTED' && (
                           <button
                             type="button"
                             onClick={() => openVerifyModal(m)}
@@ -487,7 +618,18 @@ export default function ContractDetailPage() {
                             Verify & release
                           </button>
                         )}
-                        {(isClientOwner || isAssignedWorker) && contract.status === 'ACTIVE' && m.status === 'SUBMITTED' && (
+                        {isClientOwner && contract.status === 'ACTIVE' && isShippedMode && m.status === 'DELIVERED_PENDING_INSPECTION' && (
+                          <button
+                            type="button"
+                            onClick={() => openConfirmDeliveryModal(m)}
+                            disabled={busyAction !== null}
+                            className="btn-primary text-xs"
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            Confirm delivery & release
+                          </button>
+                        )}
+                        {(isClientOwner || isAssignedWorker) && contract.status === 'ACTIVE' && disputable && (
                           <button
                             type="button"
                             onClick={() => openDisputeModal(m)}
@@ -502,7 +644,7 @@ export default function ContractDetailPage() {
                     </div>
                   </div>
 
-                  {isAssignedWorker && m.status === 'SUBMITTED' && proof && (
+                  {isAssignedWorker && isQrMode && m.status === 'SUBMITTED' && proof && (
                     <QrDisplay
                       token={proof.token}
                       expiresAt={proof.expiresAt}
@@ -510,6 +652,47 @@ export default function ContractDetailPage() {
                       onRotate={() => handleIssueQr(m)}
                       rotating={busyAction === `qr-${m.id}`}
                     />
+                  )}
+
+                  {m.shipment && (
+                    <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50/80 p-4 text-xs text-slate-700 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 font-semibold text-slate-900">
+                          <Truck className="h-4 w-4 text-[#1d4ed8]" />
+                          <span>{m.shipment.courierName}</span>
+                          <span className="font-mono text-slate-600">{m.shipment.trackingNumber}</span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <StatusBadge label={m.shipment.deliveryStatus} />
+                          {m.shipment.releaseSource && <StatusBadge label={m.shipment.releaseSource} />}
+                        </div>
+                      </div>
+                      {m.shipment.dispatchNote && (
+                        <p className="text-slate-600">Packing note: {m.shipment.dispatchNote}</p>
+                      )}
+                      <div className="flex flex-wrap gap-x-6 gap-y-1 text-[11px] text-slate-500">
+                        <span>Dispatched: {m.shipment.dispatchedAt.slice(0, 19).replace('T', ' ')}Z</span>
+                        {m.shipment.deliveredAt && (
+                          <span>Delivered: {m.shipment.deliveredAt.slice(0, 19).replace('T', ' ')}Z</span>
+                        )}
+                        {m.shipment.confirmedAt && (
+                          <span>Released: {m.shipment.confirmedAt.slice(0, 19).replace('T', ' ')}Z</span>
+                        )}
+                      </div>
+                      {m.status === 'DELIVERED_PENDING_INSPECTION' && m.shipment.inspectionExpiresAt && (
+                        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-amber-950">
+                          <Clock className="h-3.5 w-3.5 shrink-0 text-amber-700" />
+                          <span>
+                            Inspection window: <InspectionCountdown expiresAt={m.shipment.inspectionExpiresAt} /> (auto-releases after expiry if no dispute is opened).
+                          </span>
+                        </div>
+                      )}
+                      {(m.shipment.deliveryStatus === 'LOST' || m.shipment.deliveryStatus === 'RTO') && m.status === 'IN_TRANSIT' && (
+                        <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 font-medium text-red-800">
+                          Courier reported <strong>{m.shipment.deliveryStatus}</strong>. Auto-release timer is blocked — open a dispute to freeze and request Admin review/refund.
+                        </div>
+                      )}
+                    </div>
                   )}
                 </div>
               );
@@ -631,6 +814,106 @@ export default function ContractDetailPage() {
                 Proof format verified. Clicking <strong>Confirm & release</strong> commits one serializable ledger transfer.
               </div>
             )}
+          </div>
+        )}
+      </ConfirmDialog>
+
+      {/* Dispatch Parcel Dialog (Worker, SHIPPED_PARCEL) */}
+      <ConfirmDialog
+        open={shipMilestone !== null}
+        title={`Dispatch Parcel · M${shipMilestone?.position ?? ''}`}
+        description="Record courier details and AWB/tracking number. The inspection window starts only when courier delivery is confirmed."
+        confirmLabel="Mark IN_TRANSIT"
+        busy={busyAction?.startsWith('ship-') ?? false}
+        onCancel={() => !busyAction?.startsWith('ship-') && setShipMilestone(null)}
+        onConfirm={handleShipMilestone}
+      >
+        {shipMilestone && (
+          <div className="space-y-3">
+            <div>
+              <label htmlFor="ship-courier" className="mb-1 block text-xs font-semibold text-slate-700">
+                Courier / Postal Service
+              </label>
+              <input
+                id="ship-courier"
+                maxLength={80}
+                className="input-field"
+                value={courierName}
+                onChange={(e) => setCourierName(e.target.value)}
+                placeholder="India Post / BlueDart / Delhivery"
+                required
+              />
+            </div>
+            <div>
+              <label htmlFor="ship-tracking" className="mb-1 block text-xs font-semibold text-slate-700">
+                AWB / Tracking Number (3–80 chars)
+              </label>
+              <input
+                id="ship-tracking"
+                maxLength={80}
+                className="input-field font-mono text-xs"
+                value={trackingNumber}
+                onChange={(e) => setTrackingNumber(e.target.value)}
+                placeholder="EK123456789IN"
+                required
+              />
+            </div>
+            <div>
+              <label htmlFor="ship-window" className="mb-1 block text-xs font-semibold text-slate-700">
+                Inspection Window (after courier DELIVERED)
+              </label>
+              <select
+                id="ship-window"
+                className="input-field"
+                value={inspectionWindowSeconds}
+                onChange={(e) => setInspectionWindowSeconds(Number(e.target.value))}
+              >
+                <option value={172800}>48 hours (default)</option>
+                <option value={259200}>72 hours</option>
+                <option value={30}>30 seconds (lab demo auto-release)</option>
+              </select>
+            </div>
+            <div>
+              <label htmlFor="ship-note" className="mb-1 block text-xs font-semibold text-slate-700">
+                Dispatch / Packing Note (optional, max 500 chars)
+              </label>
+              <textarea
+                id="ship-note"
+                rows={2}
+                maxLength={500}
+                className="input-field"
+                value={dispatchNote}
+                onChange={(e) => setDispatchNote(e.target.value)}
+                placeholder="Packed in foam box, sealed portrait frame."
+              />
+            </div>
+          </div>
+        )}
+      </ConfirmDialog>
+
+      {/* Confirm Shipped Parcel Delivery Dialog (Client, SHIPPED_PARCEL) */}
+      <ConfirmDialog
+        open={confirmDeliveryMilestone !== null && contract !== null}
+        title={`Confirm Parcel Delivery · M${confirmDeliveryMilestone?.position ?? ''}`}
+        description="Confirm the shipped parcel arrived intact. No 120-second QR is required for SHIPPED_PARCEL milestones."
+        confirmLabel={
+          confirmDeliveryMilestone
+            ? `Confirm & release ${formatPaiseToInr(confirmDeliveryMilestone.amountMinor)}`
+            : 'Confirm & release'
+        }
+        busy={busyAction?.startsWith('confirm-') ?? false}
+        onCancel={() => !busyAction?.startsWith('confirm-') && setConfirmDeliveryMilestone(null)}
+        onConfirm={handleConfirmDelivery}
+      >
+        {confirmDeliveryMilestone && contract && (
+          <div className="space-y-1.5 rounded-lg border bg-slate-50 p-3 text-xs text-slate-700">
+            <div><strong>Contract:</strong> {contract.title}</div>
+            <div><strong>Recipient Worker:</strong> <code className="font-mono">{contract.workerId}</code></div>
+            {confirmDeliveryMilestone.shipment && (
+              <div><strong>Tracking:</strong> {confirmDeliveryMilestone.shipment.courierName} · <code className="font-mono">{confirmDeliveryMilestone.shipment.trackingNumber}</code></div>
+            )}
+            <div><strong>Exact Release Amount:</strong> <span className="font-bold text-[#0a684e] tabular">{formatPaiseToInr(confirmDeliveryMilestone.amountMinor)}</span> ({confirmDeliveryMilestone.amountMinor} paise)</div>
+            <div><strong>Operation Key:</strong> <code className="font-mono">{confirmDeliveryKey}</code></div>
           </div>
         )}
       </ConfirmDialog>

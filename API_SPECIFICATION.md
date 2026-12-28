@@ -139,3 +139,20 @@ Set retryable true for 429, 503 and OPERATION_NOT_VISIBLE. It permits recovery c
 ## Contract verification
 
 Generate OpenAPI from the controller DTOs, include both success and error branches, and compare all route signatures with this table in CI. Keep sample payloads in contract tests. UI mocks must preserve original receipt values on replay and must never appear as live demo data.
+
+## V3 Extension · Pluggable `verificationMode` & `SHIPPED_PARCEL` Routes
+
+All existing routes above remain backward-compatible (`verificationMode` defaults to `IN_PERSON_QR` when omitted on `POST /api/v1/contracts`).
+
+| Method & Path | Role / Auth | K | Purpose |
+|---|---|---|---|
+| `POST /api/v1/milestones/{id}/ship` | `WORKER` | Yes | Dispatch a `PENDING` `SHIPPED_PARCEL` milestone (`{courierName, trackingNumber, dispatchNote?, inspectionWindowSeconds?}`) → `IN_TRANSIT`. |
+| `POST /api/v1/milestones/{id}/courier-event` | `ADMIN` | Yes | Record simulated lab courier event (`{eventId, status: DELIVERED\|LOST\|RTO}`). `DELIVERED` moves `IN_TRANSIT` → `DELIVERED_PENDING_INSPECTION` and starts the inspection timer; `LOST`/`RTO` keeps `IN_TRANSIT` and blocks auto-release. |
+| `POST /api/v1/milestones/{id}/confirm-delivery` | `CLIENT` | Yes | Explicitly confirm a `DELIVERED_PENDING_INSPECTION` parcel (`{confirmed:true}`, no QR required) → `RELEASED` (`CLIENT_CONFIRM`). |
+| `POST /api/v1/webhooks/courier` | HMAC-SHA256 (`X-Courier-Signature: sha256=<hex>`) | Auto | External Shiprocket/AfterShip-style courier feed (`{eventId, milestoneId, trackingNumber, status}`). Fail-closed (`503`) if `COURIER_WEBHOOK_SECRET` is unset; deterministic idempotency key from `eventId`. |
+
+`MilestoneResponse` adds `verificationMode` (`IN_PERSON_QR` \| `SHIPPED_PARCEL`) and optional `shipment` (`courierName`, `trackingNumber`, `dispatchNote`, `deliveryStatus`, `dispatchedAt`, `deliveredAt`, `inspectionExpiresAt`, `inspectionWindowSeconds`, `confirmedAt`, `releaseSource`).
+
+Disputes (`POST /api/v1/milestones/{id}/dispute`) now accept `SUBMITTED`, `IN_TRANSIT`, or `DELIVERED_PENDING_INSPECTION` milestones. QR routes (`/submit`, `/proof/qr`, `/verify`) reject `SHIPPED_PARCEL` milestones with `409 STATE_CONFLICT`.
+
+An optional background worker (`InspectionAutoReleaseWorker`) releases `DELIVERED_PENDING_INSPECTION` milestones once `inspection_expires_at <= clock_timestamp()` using the disabled internal `system@splitgrid.internal` actor and a deterministic per-milestone operation key (`releaseSource = AUTO_RELEASE`).

@@ -53,7 +53,7 @@ public class ReconciliationService {
         SELECT COUNT(*) FROM (
           WITH totals AS (
             SELECT contract_id,SUM(amount_minor) AS agreed,
-              SUM(CASE WHEN status IN ('PENDING','SUBMITTED','DISPUTED')
+              SUM(CASE WHEN status IN ('PENDING','SUBMITTED','IN_TRANSIT','DELIVERED_PENDING_INSPECTION','DISPUTED')
                        THEN amount_minor ELSE 0 END) AS held,
               SUM(CASE WHEN status<>'PENDING' THEN 1 ELSE 0 END) AS touched
             FROM milestones GROUP BY contract_id
@@ -78,7 +78,8 @@ public class ReconciliationService {
           LEFT JOIN ledger_transactions t ON t.milestone_id=m.id
           LEFT JOIN disputes d ON d.milestone_id=m.id
           LEFT JOIN delivery_proofs p ON p.milestone_id=m.id
-          WHERE (m.status IN ('PENDING','SUBMITTED','DISPUTED') AND t.id IS NOT NULL)
+          LEFT JOIN shipments s ON s.milestone_id=m.id
+          WHERE (m.status IN ('PENDING','SUBMITTED','IN_TRANSIT','DELIVERED_PENDING_INSPECTION','DISPUTED') AND t.id IS NOT NULL)
            OR (m.status IN ('RELEASED','REFUNDED') AND
                (t.id IS NULL OR t.amount_minor<>m.amount_minor OR
                 t.kind<>CASE WHEN m.status='RELEASED' THEN 'RELEASE' ELSE 'REFUND' END))
@@ -86,7 +87,22 @@ public class ReconciliationService {
            OR (d.status='OPEN' AND m.status<>'DISPUTED')
            OR (d.status='RESOLVED' AND (t.id IS NULL OR d.decision<>t.kind))
            OR (m.status='REFUNDED' AND d.id IS NULL)
-           OR (m.status='RELEASED' AND d.id IS NULL AND p.consumed_at IS NULL)
+           OR (m.verification_mode='IN_PERSON_QR' AND (
+                 s.milestone_id IS NOT NULL
+              OR m.status IN ('IN_TRANSIT','DELIVERED_PENDING_INSPECTION')
+              OR (m.status='RELEASED' AND d.id IS NULL AND p.consumed_at IS NULL)
+           ))
+           OR (m.verification_mode='SHIPPED_PARCEL' AND (
+                 p.milestone_id IS NOT NULL
+              OR m.status='SUBMITTED'
+              OR (m.status='PENDING' AND s.milestone_id IS NOT NULL)
+              OR (m.status='IN_TRANSIT' AND (s.milestone_id IS NULL OR s.delivery_status NOT IN ('IN_TRANSIT','LOST','RTO') OR s.confirmed_at IS NOT NULL))
+              OR (m.status='DELIVERED_PENDING_INSPECTION' AND (s.milestone_id IS NULL OR s.delivery_status<>'DELIVERED' OR s.delivered_at IS NULL OR s.inspection_expires_at IS NULL OR s.confirmed_at IS NOT NULL))
+              OR (m.status='RELEASED' AND d.id IS NULL AND (s.milestone_id IS NULL OR s.delivery_status<>'DELIVERED' OR s.confirmed_at IS NULL OR s.release_source NOT IN ('CLIENT_CONFIRM','AUTO_RELEASE')))
+              OR (m.status='DISPUTED' AND s.milestone_id IS NULL)
+              OR (d.id IS NOT NULL AND s.confirmed_at IS NOT NULL)
+              OR (s.release_source='AUTO_RELEASE' AND (s.confirmed_at IS NULL OR s.inspection_expires_at IS NULL OR s.confirmed_at<s.inspection_expires_at))
+           ))
            OR (p.consumed_at IS NOT NULL AND
                (m.status<>'RELEASED' OR d.id IS NOT NULL OR p.consumed_at>=p.expires_at))
            OR (d.id IS NOT NULL AND p.milestone_id IS NOT NULL AND p.revoked_at IS NULL)

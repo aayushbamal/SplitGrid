@@ -1,6 +1,8 @@
 package com.splitgrid.contract;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
@@ -19,14 +21,50 @@ public final class ContractDtos {
     public record MilestoneInput(
         @NotNull Long amountMinor,
         @NotBlank @Size(max = 500) String criteria,
-        @NotNull Instant dueAt
-    ) {}
+        @NotNull Instant dueAt,
+        VerificationMode verificationMode
+    ) {
+        @JsonCreator
+        public MilestoneInput(
+            @JsonProperty("amountMinor") Long amountMinor,
+            @JsonProperty("criteria") String criteria,
+            @JsonProperty("dueAt") Instant dueAt,
+            @JsonProperty("verificationMode") VerificationMode verificationMode
+        ) {
+            this.amountMinor = amountMinor;
+            this.criteria = criteria;
+            this.dueAt = dueAt;
+            this.verificationMode = verificationMode;
+        }
+
+        public MilestoneInput(Long amountMinor, String criteria, Instant dueAt) {
+            this(amountMinor, criteria, dueAt, null);
+        }
+
+        public VerificationMode effectiveVerificationMode() {
+            return verificationMode == null ? VerificationMode.IN_PERSON_QR : verificationMode;
+        }
+    }
 
     public record CreateContractRequest(
         @NotNull UUID workerId,
         @NotBlank @Size(max = 100) String title,
         @NotNull Long totalMinor,
         @NotEmpty @Size(min = 1, max = 10) List<@Valid MilestoneInput> milestones
+    ) {}
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record ShipmentSummary(
+        String courierName,
+        String trackingNumber,
+        String dispatchNote,
+        String deliveryStatus,
+        Instant dispatchedAt,
+        Instant deliveredAt,
+        Instant inspectionExpiresAt,
+        int inspectionWindowSeconds,
+        Instant confirmedAt,
+        String releaseSource
     ) {}
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -37,7 +75,9 @@ public final class ContractDtos {
         long amountMinor,
         Instant dueAt,
         String status,
-        UUID disputeId
+        String verificationMode,
+        UUID disputeId,
+        ShipmentSummary shipment
     ) {}
 
     public record ContractResponse(

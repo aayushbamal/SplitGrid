@@ -321,10 +321,11 @@ public class CommandRunner {
             handleRetry(ctx, attempt, deadlineNanos, "23505:" + c, ApiErrorCode.RETRY_LATER, ex);
             return;
         }
-        if (c.contains("uq_funding") || c.contains("uq_settlement") || c.contains("disputes_milestone_id")) {
+        if (c.contains("uq_funding") || c.contains("uq_settlement") || c.contains("disputes_milestone_id")
+            || c.contains("shipments_last_event_id")) {
             throw new ApiException(
                 ApiErrorCode.STATE_CONFLICT,
-                "Operation conflicts with an already completed funding, settlement, or dispute.",
+                "Operation conflicts with an already completed funding, settlement, shipment event, or dispute.",
                 ctx.operationId(),
                 null,
                 ex

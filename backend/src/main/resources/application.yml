@@ -87,6 +87,13 @@ app:
     backoff-caps-millis: [50, 100, 200]
   proof:
     ttl-seconds: 120
+  shipment:
+    default-inspection-window-seconds: ${SHIPMENT_DEFAULT_INSPECTION_SECONDS:172800}
+    min-inspection-window-seconds: ${SHIPMENT_MIN_INSPECTION_SECONDS:10}
+    max-inspection-window-seconds: ${SHIPMENT_MAX_INSPECTION_SECONDS:604800}
+    auto-release-enabled: ${SHIPMENT_AUTO_RELEASE_ENABLED:true}
+    auto-release-poll-millis: ${SHIPMENT_AUTO_RELEASE_POLL_MILLIS:5000}
+    webhook-secret: ${COURIER_WEBHOOK_SECRET:}
   probes:
     hosts: ${YB_PROBE_HOSTS:yb1:5433,yb2:5433,yb3:5433}
     connect-timeout-millis: 1000

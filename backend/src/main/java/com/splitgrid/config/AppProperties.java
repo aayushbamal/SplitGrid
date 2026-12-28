@@ -10,6 +10,7 @@ public record AppProperties(
     RateLimitProps rateLimit,
     CommandProps command,
     ProofProps proof,
+    ShipmentProps shipment,
     ProbeProps probes,
     ReconciliationProps reconciliation,
     OutboxProps outbox,
@@ -33,6 +34,15 @@ public record AppProperties(
     public record CommandProps(int maxAttempts, long budgetMillis, List<Long> backoffCapsMillis) {}
 
     public record ProofProps(long ttlSeconds) {}
+
+    public record ShipmentProps(
+        int defaultInspectionWindowSeconds,
+        int minInspectionWindowSeconds,
+        int maxInspectionWindowSeconds,
+        boolean autoReleaseEnabled,
+        long autoReleasePollMillis,
+        String webhookSecret
+    ) {}
 
     public record ProbeProps(String hosts, int connectTimeoutMillis) {}
 

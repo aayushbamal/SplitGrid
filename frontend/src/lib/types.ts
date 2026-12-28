@@ -1,6 +1,17 @@
 export type Role = 'CLIENT' | 'WORKER' | 'ADMIN';
 export type ContractStatus = 'CREATED' | 'ACCEPTED' | 'ACTIVE' | 'CLOSED';
-export type MilestoneStatus = 'PENDING' | 'SUBMITTED' | 'DISPUTED' | 'RELEASED' | 'REFUNDED';
+export type MilestoneStatus =
+  | 'PENDING'
+  | 'SUBMITTED'
+  | 'IN_TRANSIT'
+  | 'DELIVERED_PENDING_INSPECTION'
+  | 'DISPUTED'
+  | 'RELEASED'
+  | 'REFUNDED';
+export type VerificationMode = 'IN_PERSON_QR' | 'SHIPPED_PARCEL';
+export type ShipmentDeliveryStatus = 'IN_TRANSIT' | 'DELIVERED' | 'LOST' | 'RTO';
+export type CourierEventStatus = 'DELIVERED' | 'LOST' | 'RTO';
+export type ReleaseSource = 'CLIENT_CONFIRM' | 'AUTO_RELEASE';
 export type DisputeReason = 'MISSING_ITEMS' | 'QUALITY' | 'OTHER';
 export type DisputeQueue = 'DELIVERY' | 'GENERAL';
 export type DisputeStatus = 'OPEN' | 'RESOLVED';
@@ -25,6 +36,19 @@ export interface Page<T> {
   nextCursor: string | null;
 }
 
+export interface Shipment {
+  courierName: string;
+  trackingNumber: string;
+  dispatchNote?: string;
+  deliveryStatus: ShipmentDeliveryStatus;
+  dispatchedAt: string;
+  deliveredAt?: string;
+  inspectionExpiresAt?: string;
+  inspectionWindowSeconds: number;
+  confirmedAt?: string;
+  releaseSource?: ReleaseSource;
+}
+
 export interface Milestone {
   id: string;
   position: number;
@@ -32,7 +56,9 @@ export interface Milestone {
   amountMinor: number;
   dueAt: string;
   status: MilestoneStatus;
+  verificationMode?: VerificationMode;
   disputeId?: string;
+  shipment?: Shipment;
 }
 
 export interface Contract {

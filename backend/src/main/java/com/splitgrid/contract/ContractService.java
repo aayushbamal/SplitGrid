@@ -69,9 +69,11 @@ public class ContractService {
                 throw new ApiException(ApiErrorCode.INVALID_INPUT, "Milestone criteria must be 1 to 500 characters.");
             }
             MoneyUtils.requireValidAmount(m.amountMinor(), "amountMinor");
+            VerificationMode mode = m.effectiveVerificationMode();
             amounts.add(m.amountMinor());
-            cleaned.add(new ContractDtos.MilestoneInput(m.amountMinor(), criteria, m.dueAt()));
-            normalizedMilestones.add(m.amountMinor() + "|" + criteria + "|" + m.dueAt().toString());
+            cleaned.add(new ContractDtos.MilestoneInput(m.amountMinor(), criteria, m.dueAt(), mode));
+            String modeSuffix = mode == VerificationMode.IN_PERSON_QR ? "" : "|" + mode.name();
+            normalizedMilestones.add(m.amountMinor() + "|" + criteria + "|" + m.dueAt().toString() + modeSuffix);
         }
 
         long sum = MoneyUtils.checkedSum(amounts);
@@ -141,15 +143,16 @@ public class ContractService {
                 ContractDtos.MilestoneInput m = cleaned.get(i);
                 int mRows = jdbc.update(
                     """
-                    INSERT INTO milestones (id, contract_id, position, amount_minor, criteria, due_at, status)
-                    VALUES (?, ?, ?, ?, ?, ?, 'PENDING')
+                    INSERT INTO milestones (id, contract_id, position, amount_minor, criteria, due_at, status, verification_mode)
+                    VALUES (?, ?, ?, ?, ?, ?, 'PENDING', ?)
                     """,
                     UUID.randomUUID(),
                     contractId,
                     i + 1,
                     m.amountMinor(),
                     m.criteria(),
-                    Timestamp.from(m.dueAt())
+                    Timestamp.from(m.dueAt()),
+                    m.effectiveVerificationMode().name()
                 );
                 if (mRows != 1) {
                     throw new IllegalStateException("Failed to insert milestone " + (i + 1));
@@ -368,6 +371,12 @@ public class ContractService {
             if (!ContractStatus.ACTIVE.name().equals(contract.status())) {
                 throw new ApiException(ApiErrorCode.STATE_CONFLICT, "Contract must be ACTIVE before submitting work.");
             }
+            if (!VerificationMode.IN_PERSON_QR.name().equals(milestone.verificationMode())) {
+                throw new ApiException(
+                    ApiErrorCode.STATE_CONFLICT,
+                    "Use POST /api/v1/milestones/{id}/ship for SHIPPED_PARCEL milestones."
+                );
+            }
             if (!MilestoneStatus.PENDING.name().equals(milestone.status())) {
                 throw new ApiException(ApiErrorCode.STATE_CONFLICT, "Milestone must be PENDING to submit.");
             }
@@ -438,13 +447,19 @@ public class ContractService {
 
     public LockedMilestone lockMilestone(UUID milestoneId, UUID expectedContractId) {
         var rows = jdbc.query(
-            "SELECT id, contract_id, position, amount_minor, status FROM milestones WHERE id = ? AND contract_id = ? FOR UPDATE",
+            """
+            SELECT id, contract_id, position, amount_minor, status, verification_mode
+            FROM milestones
+            WHERE id = ? AND contract_id = ?
+            FOR UPDATE
+            """,
             (rs, i) -> new LockedMilestone(
                 UUID.fromString(rs.getString("id")),
                 UUID.fromString(rs.getString("contract_id")),
                 rs.getInt("position"),
                 rs.getLong("amount_minor"),
-                rs.getString("status")
+                rs.getString("status"),
+                rs.getString("verification_mode")
             ),
             milestoneId,
             expectedContractId
@@ -459,7 +474,7 @@ public class ContractService {
         Integer openCount = jdbc.queryForObject(
             """
             SELECT COUNT(*) FROM milestones
-            WHERE contract_id = ? AND status IN ('PENDING', 'SUBMITTED', 'DISPUTED')
+            WHERE contract_id = ? AND status IN ('PENDING', 'SUBMITTED', 'IN_TRANSIT', 'DELIVERED_PENDING_INSPECTION', 'DISPUTED')
             """,
             Integer.class,
             contractId
@@ -480,21 +495,44 @@ public class ContractService {
     private List<ContractDtos.MilestoneResponse> loadMilestones(UUID contractId) {
         return jdbc.query(
             """
-            SELECT m.id, m.position, m.criteria, m.amount_minor, m.due_at, m.status, d.id AS dispute_id
+            SELECT m.id, m.position, m.criteria, m.amount_minor, m.due_at, m.status, m.verification_mode,
+                   d.id AS dispute_id,
+                   s.courier_name, s.tracking_number, s.dispatch_note, s.delivery_status,
+                   s.dispatched_at, s.delivered_at, s.inspection_expires_at, s.inspection_window_seconds,
+                   s.confirmed_at, s.release_source
             FROM milestones m
             LEFT JOIN disputes d ON d.milestone_id = m.id
+            LEFT JOIN shipments s ON s.milestone_id = m.id
             WHERE m.contract_id = ?
             ORDER BY m.position ASC
             """,
-            (rs, i) -> new ContractDtos.MilestoneResponse(
-                UUID.fromString(rs.getString("id")),
-                rs.getInt("position"),
-                rs.getString("criteria"),
-                rs.getLong("amount_minor"),
-                rs.getTimestamp("due_at").toInstant(),
-                rs.getString("status"),
-                rs.getString("dispute_id") == null ? null : UUID.fromString(rs.getString("dispute_id"))
-            ),
+            (rs, i) -> {
+                ContractDtos.ShipmentSummary shipment = rs.getString("courier_name") == null
+                    ? null
+                    : new ContractDtos.ShipmentSummary(
+                        rs.getString("courier_name"),
+                        rs.getString("tracking_number"),
+                        rs.getString("dispatch_note"),
+                        rs.getString("delivery_status"),
+                        rs.getTimestamp("dispatched_at").toInstant(),
+                        rs.getTimestamp("delivered_at") == null ? null : rs.getTimestamp("delivered_at").toInstant(),
+                        rs.getTimestamp("inspection_expires_at") == null ? null : rs.getTimestamp("inspection_expires_at").toInstant(),
+                        rs.getInt("inspection_window_seconds"),
+                        rs.getTimestamp("confirmed_at") == null ? null : rs.getTimestamp("confirmed_at").toInstant(),
+                        rs.getString("release_source")
+                    );
+                return new ContractDtos.MilestoneResponse(
+                    UUID.fromString(rs.getString("id")),
+                    rs.getInt("position"),
+                    rs.getString("criteria"),
+                    rs.getLong("amount_minor"),
+                    rs.getTimestamp("due_at").toInstant(),
+                    rs.getString("status"),
+                    rs.getString("verification_mode"),
+                    rs.getString("dispute_id") == null ? null : UUID.fromString(rs.getString("dispute_id")),
+                    shipment
+                );
+            },
             contractId
         );
     }
@@ -507,7 +545,9 @@ public class ContractService {
 
     public record LockedContract(UUID id, UUID clientId, UUID workerId, long totalMinor, String status) {}
 
-    public record LockedMilestone(UUID id, UUID contractId, int position, long amountMinor, String status) {}
+    public record LockedMilestone(
+        UUID id, UUID contractId, int position, long amountMinor, String status, String verificationMode
+    ) {}
 
     private record ContractRow(
         UUID id, UUID clientId, UUID workerId, String title, String status,

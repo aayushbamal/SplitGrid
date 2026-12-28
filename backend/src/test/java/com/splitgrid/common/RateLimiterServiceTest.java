@@ -19,6 +19,7 @@ class RateLimiterServiceTest {
             new AppProperties.RateLimitProps(5, 20, 120),
             new AppProperties.CommandProps(4, 8000, List.of(50L, 100L, 200L)),
             new AppProperties.ProofProps(120),
+            new AppProperties.ShipmentProps(172800, 10, 604800, false, 5000, ""),
             new AppProperties.ProbeProps("", 1000),
             new AppProperties.ReconciliationProps(false, 5000),
             new AppProperties.OutboxProps(false, 2000, 60),

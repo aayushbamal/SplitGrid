@@ -12,6 +12,7 @@ import {
   Copy,
   Check,
   ShieldAlert,
+  Truck,
 } from 'lucide-react';
 import {
   BarChart,
@@ -22,9 +23,9 @@ import {
   Tooltip,
   ResponsiveContainer,
 } from 'recharts';
-import { ApiClientError, splitGridApi } from '@/lib/apiClient';
+import { ApiClientError, newOperationKey, splitGridApi } from '@/lib/apiClient';
 import { useAuth } from '@/lib/authContext';
-import type { Metrics, ReconciliationReport } from '@/lib/types';
+import { UUID_REGEX, type CourierEventStatus, type Metrics, type ReconciliationReport } from '@/lib/types';
 import { StatusBadge } from '@/components/StatusBadge';
 import { SplitGridWordmark } from '@/components/SplitGridLogo';
 
@@ -59,6 +60,12 @@ export default function ReliabilityPage() {
   const [reportError, setReportError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [courierMilestoneId, setCourierMilestoneId] = useState('');
+  const [courierEventId, setCourierEventId] = useState('');
+  const [courierStatus, setCourierStatus] = useState<CourierEventStatus>('DELIVERED');
+  const [courierBusy, setCourierBusy] = useState(false);
+  const [courierMsg, setCourierMsg] = useState<string | null>(null);
+  const [courierErr, setCourierErr] = useState<string | null>(null);
 
   const [refreshTick, setRefreshTick] = useState(0);
 
@@ -139,6 +146,37 @@ export default function ReliabilityPage() {
       setTimeout(() => setCopiedId(null), 1800);
     } catch {
       // Clipboard may be blocked
+    }
+  };
+
+  const submitCourierEvent = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!session) return;
+    setCourierMsg(null);
+    setCourierErr(null);
+    const msId = courierMilestoneId.trim().toLowerCase();
+    const evtId = courierEventId.trim() || `lab-${Date.now()}`;
+    if (!UUID_REGEX.test(msId)) {
+      setCourierErr('Milestone ID must be a canonical UUID.');
+      return;
+    }
+    if (evtId.length < 3 || evtId.length > 100) {
+      setCourierErr('Event ID must be 3 to 100 characters.');
+      return;
+    }
+    setCourierBusy(true);
+    try {
+      const key = newOperationKey();
+      const res = await splitGridApi.recordCourierEvent(session.accessToken, msId, key, evtId, courierStatus);
+      setCourierMsg(
+        `Recorded ${courierStatus} (event=${evtId}) → milestone status ${res.data.milestoneStatus}. op=${res.data.operationId}`
+      );
+      setCourierEventId('');
+      loadAll();
+    } catch (err) {
+      setCourierErr(err instanceof ApiClientError ? `${err.code}: ${err.message}` : 'Failed to post courier event.');
+    } finally {
+      setCourierBusy(false);
     }
   };
 
@@ -251,7 +289,7 @@ export default function ReliabilityPage() {
                   ['Q1', 'Two balanced opposite entries per transfer', report.counts.Q1],
                   ['Q2', 'Balances equal opening + signed postings, non-negative', report.counts.Q2],
                   ['Q3', 'Escrow reserve, funding & closure match milestones', report.counts.Q3],
-                  ['Q4', 'Terminal states, proof consumption & dispute holds', report.counts.Q4],
+                  ['Q4', 'Terminal states, QR/shipment proofs, inspection & dispute holds', report.counts.Q4],
                   ['Q5', 'Posting source/destination wallets match identities', report.counts.Q5],
                   ['Q6', 'Committed idempotency keys linked to ledger receipts', report.counts.Q6],
                 ].map(([code, desc, count]) => (
@@ -299,6 +337,75 @@ export default function ReliabilityPage() {
           )}
         </section>
       </div>
+
+      {/* Simulated Courier Tracking Feed (SHIPPED_PARCEL Admin Lab) */}
+      <section className="card p-5 space-y-4">
+        <div>
+          <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
+            <Truck className="h-4 w-4 text-[#1d4ed8]" /> Simulated Courier Tracking Feed (Admin Lab)
+          </h2>
+          <p className="mt-1 text-xs text-slate-600">
+            Posts courier events for <code>SHIPPED_PARCEL</code> milestones through the same state machine as the HMAC-signed <code>POST /api/v1/webhooks/courier</code> endpoint. Marking <strong>DELIVERED</strong> starts the inspection timer; <strong>LOST</strong> / <strong>RTO</strong> blocks auto-release for safe dispute/refund.
+          </p>
+        </div>
+        <form onSubmit={submitCourierEvent} className="grid grid-cols-1 gap-3 md:grid-cols-12 md:items-end">
+          <div className="md:col-span-5">
+            <label htmlFor="courier-ms-id" className="mb-1 block text-xs font-semibold text-slate-700">
+              Milestone UUID
+            </label>
+            <input
+              id="courier-ms-id"
+              className="input-field font-mono text-xs"
+              placeholder="Paste IN_TRANSIT milestone UUID"
+              value={courierMilestoneId}
+              onChange={(e) => setCourierMilestoneId(e.target.value)}
+              required
+            />
+          </div>
+          <div className="md:col-span-3">
+            <label htmlFor="courier-evt-id" className="mb-1 block text-xs font-semibold text-slate-700">
+              Event ID (optional)
+            </label>
+            <input
+              id="courier-evt-id"
+              className="input-field font-mono text-xs"
+              placeholder="Auto-generated if blank"
+              value={courierEventId}
+              onChange={(e) => setCourierEventId(e.target.value)}
+            />
+          </div>
+          <div className="md:col-span-2">
+            <label htmlFor="courier-status" className="mb-1 block text-xs font-semibold text-slate-700">
+              Courier Status
+            </label>
+            <select
+              id="courier-status"
+              className="input-field"
+              value={courierStatus}
+              onChange={(e) => setCourierStatus(e.target.value as CourierEventStatus)}
+            >
+              <option value="DELIVERED">DELIVERED</option>
+              <option value="LOST">LOST</option>
+              <option value="RTO">RTO</option>
+            </select>
+          </div>
+          <div className="md:col-span-2">
+            <button type="submit" disabled={courierBusy} className="btn-primary w-full text-xs">
+              {courierBusy ? 'Posting…' : 'Post event'}
+            </button>
+          </div>
+        </form>
+        {courierMsg && (
+          <div role="status" className="rounded-lg border border-[#b7e0d2] bg-[#e6f4ef] px-3 py-2 text-xs font-medium text-[#0a684e] break-all">
+            {courierMsg}
+          </div>
+        )}
+        {courierErr && (
+          <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-800 break-all">
+            {courierErr}
+          </div>
+        )}
+      </section>
 
       {/* Guarded Chaos Lab Operator Guide */}
       <section className="card p-5 space-y-4">

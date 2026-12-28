@@ -1,6 +1,7 @@
 import type {
   ApiErrorBody,
   Contract,
+  CourierEventStatus,
   Dispute,
   DisputeDecision,
   DisputeReason,
@@ -13,6 +14,7 @@ import type {
   ReconciliationReport,
   Session,
   Transfer,
+  VerificationMode,
   Wallet,
 } from './types';
 
@@ -53,7 +55,19 @@ export interface CreateContractPayload {
   workerId: string;
   title: string;
   totalMinor: number;
-  milestones: Array<{ amountMinor: number; criteria: string; dueAt: string }>;
+  milestones: Array<{
+    amountMinor: number;
+    criteria: string;
+    dueAt: string;
+    verificationMode?: VerificationMode;
+  }>;
+}
+
+export interface ShipMilestonePayload {
+  courierName: string;
+  trackingNumber: string;
+  dispatchNote?: string;
+  inspectionWindowSeconds?: number;
 }
 
 async function request<T>(
@@ -173,6 +187,33 @@ export const splitGridApi = {
       token,
       idempotencyKey: key,
       body: { token: proofToken, confirmed: true },
+    }),
+
+  shipMilestone: (token: string, milestoneId: string, key: string, payload: ShipMilestonePayload) =>
+    request<Receipt>('POST', `/milestones/${milestoneId}/ship`, {
+      token,
+      idempotencyKey: key,
+      body: payload,
+    }),
+
+  confirmDelivery: (token: string, milestoneId: string, key: string) =>
+    request<Receipt>('POST', `/milestones/${milestoneId}/confirm-delivery`, {
+      token,
+      idempotencyKey: key,
+      body: { confirmed: true },
+    }),
+
+  recordCourierEvent: (
+    token: string,
+    milestoneId: string,
+    key: string,
+    eventId: string,
+    status: CourierEventStatus
+  ) =>
+    request<Receipt>('POST', `/milestones/${milestoneId}/courier-event`, {
+      token,
+      idempotencyKey: key,
+      body: { eventId: eventId.trim(), status },
     }),
 
   openDispute: (token: string, milestoneId: string, key: string, reason: DisputeReason, details: string) =>

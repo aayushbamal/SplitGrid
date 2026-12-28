@@ -11,7 +11,17 @@ export interface PendingOperationRef {
   actorId: string;
   operationId: string;
   resourceId: string;
-  commandType: 'CREATE_CONTRACT' | 'ACCEPT' | 'FUND' | 'SUBMIT' | 'VERIFY' | 'DISPUTE' | 'RESOLVE';
+  commandType:
+    | 'CREATE_CONTRACT'
+    | 'ACCEPT'
+    | 'FUND'
+    | 'SUBMIT'
+    | 'VERIFY'
+    | 'SHIP'
+    | 'CONFIRM_DELIVERY'
+    | 'COURIER_EVENT'
+    | 'DISPUTE'
+    | 'RESOLVE';
   createdAt: string;
 }
 

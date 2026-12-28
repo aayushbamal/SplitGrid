@@ -62,9 +62,24 @@ public class LedgerService {
         UUID workerWalletAccountId,
         long amountMinor
     ) {
+        return postRelease(
+            actorId, operationId, milestoneId, escrowAccountId, workerWalletAccountId,
+            amountMinor, milestonePosition == 2
+        );
+    }
+
+    public PostingResult postRelease(
+        UUID actorId,
+        UUID operationId,
+        UUID milestoneId,
+        UUID escrowAccountId,
+        UUID workerWalletAccountId,
+        long amountMinor,
+        boolean allowM2ChaosBarrier
+    ) {
         return postTransfer(
             actorId, operationId, "RELEASE", null, milestoneId,
-            escrowAccountId, workerWalletAccountId, amountMinor, milestonePosition == 2
+            escrowAccountId, workerWalletAccountId, amountMinor, allowM2ChaosBarrier
         );
     }
 

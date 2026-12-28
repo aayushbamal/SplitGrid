@@ -3,17 +3,18 @@
 import React, { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { ArrowLeft, Plus, Trash2, Sparkles } from 'lucide-react';
+import { ArrowLeft, Plus, Trash2, Sparkles, Package } from 'lucide-react';
 import { ApiClientError, isUncertainOutcomeError, newOperationKey, splitGridApi } from '@/lib/apiClient';
 import { useAuth } from '@/lib/authContext';
 import { formatPaiseToInr, parseInrToPaise, sumPaise } from '@/lib/money';
-import { UUID_REGEX } from '@/lib/types';
+import { UUID_REGEX, type VerificationMode } from '@/lib/types';
 import { SplitGridWordmark } from '@/components/SplitGridLogo';
 
 interface DraftMilestone {
   amountInr: string;
   criteria: string;
   dueLocal: string;
+  verificationMode: VerificationMode;
 }
 
 function futureLocalIso(daysAhead: number): string {
@@ -31,7 +32,7 @@ export default function NewContractPage() {
   const [title, setTitle] = useState('');
   const [totalInr, setTotalInr] = useState('');
   const [milestones, setMilestones] = useState<DraftMilestone[]>([
-    { amountInr: '', criteria: '', dueLocal: futureLocalIso(2) },
+    { amountInr: '', criteria: '', dueLocal: futureLocalIso(2), verificationMode: 'IN_PERSON_QR' },
   ]);
   const [operationKey, setOperationKey] = useState<string>(() => newOperationKey());
   const [busy, setBusy] = useState(false);
@@ -71,9 +72,31 @@ export default function NewContractPage() {
     setTitle('Market delivery');
     setTotalInr('10000');
     setMilestones([
-      { amountInr: '3000', criteria: 'Receive 30 sealed crates', dueLocal: futureLocalIso(2) },
-      { amountInr: '4000', criteria: 'Receive 40 sealed crates', dueLocal: futureLocalIso(3) },
-      { amountInr: '3000', criteria: 'Receive 30 sealed crates', dueLocal: futureLocalIso(4) },
+      { amountInr: '3000', criteria: 'Receive 30 sealed crates', dueLocal: futureLocalIso(2), verificationMode: 'IN_PERSON_QR' },
+      { amountInr: '4000', criteria: 'Receive 40 sealed crates', dueLocal: futureLocalIso(3), verificationMode: 'IN_PERSON_QR' },
+      { amountInr: '3000', criteria: 'Receive 30 sealed crates', dueLocal: futureLocalIso(4), verificationMode: 'IN_PERSON_QR' },
+    ]);
+    setOperationKey(newOperationKey());
+    setError(null);
+  };
+
+  const fillRemotePortrait = () => {
+    setWorkerId('00000000-0000-4000-8000-000000000002');
+    setTitle('Remote portrait parcel');
+    setTotalInr('10000');
+    setMilestones([
+      {
+        amountInr: '5000',
+        criteria: 'Portrait sketch packed and delivered via tracked parcel',
+        dueLocal: futureLocalIso(4),
+        verificationMode: 'SHIPPED_PARCEL',
+      },
+      {
+        amountInr: '5000',
+        criteria: 'Framed final portrait delivered via courier & inspected',
+        dueLocal: futureLocalIso(7),
+        verificationMode: 'SHIPPED_PARCEL',
+      },
     ]);
     setOperationKey(newOperationKey());
     setError(null);
@@ -81,7 +104,10 @@ export default function NewContractPage() {
 
   const addMilestone = () => {
     if (milestones.length >= 10) return;
-    setMilestones((prev) => [...prev, { amountInr: '', criteria: '', dueLocal: futureLocalIso(prev.length + 2) }]);
+    setMilestones((prev) => [
+      ...prev,
+      { amountInr: '', criteria: '', dueLocal: futureLocalIso(prev.length + 2), verificationMode: 'IN_PERSON_QR' },
+    ]);
   };
 
   const updateMilestone = (idx: number, patch: Partial<DraftMilestone>) => {
@@ -132,6 +158,7 @@ export default function NewContractPage() {
         amountMinor: amt.paise,
         criteria: crit,
         dueAt: new Date(dueMs).toISOString(),
+        verificationMode: m.verificationMode,
       });
     }
     if (!parsed.derived.ok || parsed.derived.total !== parsed.totalRes.paise) {
@@ -181,10 +208,16 @@ export default function NewContractPage() {
             Terms become immutable once accepted by the assigned worker. All amounts are converted strictly to integer paise.
           </p>
         </div>
-        <button type="button" onClick={fillMarketDelivery} className="btn-secondary">
-          <Sparkles className="h-4 w-4 text-[#0a684e]" />
-          Load Market delivery preset
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={fillMarketDelivery} className="btn-secondary">
+            <Sparkles className="h-4 w-4 text-[#0a684e]" />
+            Load Market delivery preset
+          </button>
+          <button type="button" onClick={fillRemotePortrait} className="btn-secondary">
+            <Package className="h-4 w-4 text-[#1d4ed8]" />
+            Load Remote portrait preset
+          </button>
+        </div>
       </div>
 
       <form onSubmit={onSubmit} className="card space-y-6 p-6">
@@ -305,7 +338,21 @@ export default function NewContractPage() {
                     required
                   />
                 </div>
-                <div className="sm:col-span-2">
+                <div>
+                  <label htmlFor={`m-mode-${idx}`} className="mb-1 block text-[11px] font-semibold text-slate-600">
+                    Verification Mode
+                  </label>
+                  <select
+                    id={`m-mode-${idx}`}
+                    className="input-field"
+                    value={m.verificationMode}
+                    onChange={(e) => updateMilestone(idx, { verificationMode: e.target.value as VerificationMode })}
+                  >
+                    <option value="IN_PERSON_QR">In-person 120s QR</option>
+                    <option value="SHIPPED_PARCEL">Shipped parcel (AWB + inspection)</option>
+                  </select>
+                </div>
+                <div>
                   <label htmlFor={`m-due-${idx}`} className="mb-1 block text-[11px] font-semibold text-slate-600">
                     Target Due Date (Informational)
                   </label>

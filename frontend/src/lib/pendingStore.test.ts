@@ -28,4 +28,11 @@ describe('pending operation refs and token formats', () => {
     expect(UUID_V4_REGEX.test('44444444-4444-4444-8444-444444444444')).toBe(true);
     expect(UUID_V4_REGEX.test('not-a-uuid')).toBe(false);
   });
+
+  it('supports shipped parcel pending operation types without storing tokens', () => {
+    const shipRef: PendingOperationRef = { ...baseRef, commandType: 'SHIP' };
+    const confirmRef: PendingOperationRef = { ...baseRef, commandType: 'CONFIRM_DELIVERY' };
+    expect(shipRef.commandType).toBe('SHIP');
+    expect(confirmRef.commandType).toBe('CONFIRM_DELIVERY');
+  });
 });

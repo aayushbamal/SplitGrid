@@ -84,8 +84,14 @@ public class DisputeService {
             if (!ContractStatus.ACTIVE.name().equals(contract.status())) {
                 throw new ApiException(ApiErrorCode.STATE_CONFLICT, "Contract is not ACTIVE.");
             }
-            if (!MilestoneStatus.SUBMITTED.name().equals(milestone.status())) {
-                throw new ApiException(ApiErrorCode.STATE_CONFLICT, "Only SUBMITTED milestones can be disputed.");
+            boolean disputable = MilestoneStatus.SUBMITTED.name().equals(milestone.status())
+                || MilestoneStatus.IN_TRANSIT.name().equals(milestone.status())
+                || MilestoneStatus.DELIVERED_PENDING_INSPECTION.name().equals(milestone.status());
+            if (!disputable) {
+                throw new ApiException(
+                    ApiErrorCode.STATE_CONFLICT,
+                    "Only SUBMITTED, IN_TRANSIT, or DELIVERED_PENDING_INSPECTION milestones can be disputed."
+                );
             }
 
             // Revoke any unused delivery proof in canonical lock order (contract -> milestone -> proof -> dispute).
@@ -99,7 +105,11 @@ public class DisputeService {
             );
 
             int msUpdated = jdbc.update(
-                "UPDATE milestones SET status = 'DISPUTED' WHERE id = ? AND status = 'SUBMITTED'",
+                """
+                UPDATE milestones
+                SET status = 'DISPUTED'
+                WHERE id = ? AND status IN ('SUBMITTED', 'IN_TRANSIT', 'DELIVERED_PENDING_INSPECTION')
+                """,
                 milestoneId
             );
             if (msUpdated != 1) {

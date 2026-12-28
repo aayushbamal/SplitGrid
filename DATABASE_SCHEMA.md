@@ -288,3 +288,12 @@ Q1 and Q2 together imply global conservation. Also compare the fixture sum direc
 ## Migration discipline
 
 Run Flyway once before starting the application, with migrations in version order. Validate the schema history on every boot. Use a compatible PostgreSQL Flyway module and test its JDBC URL support separately from the runtime smart driver. If a migration fails, inspect the actual objects and history before retrying. Use a fresh isolated lab database for a clean rehearsal. Keep published migrations unchanged and issue a forward migration for changes. See [permissions](SECURITY.md) and [failure tests](TEST_PLAN.md).
+
+## V3 · `SHIPPED_PARCEL` remote physical delivery (`V3__shipped_parcel_verification.sql`)
+
+- Adds `milestones.verification_mode` (`IN_PERSON_QR` \| `SHIPPED_PARCEL`, default `IN_PERSON_QR`) and widens `milestones_status_check` to include `IN_TRANSIT` and `DELIVERED_PENDING_INSPECTION`.
+- Adds `shipments` (parallel to `delivery_proofs`, keyed by `milestone_id`) with immutable dispatch columns (`courier_name`, `tracking_number`, `dispatch_note`, `shipped_by`, `dispatched_at`, `inspection_window_seconds`), unique `last_event_id`, `delivery_status` (`IN_TRANSIT` \| `DELIVERED` \| `LOST` \| `RTO`), `delivered_at`, `inspection_expires_at`, `confirmed_at`, and `release_source` (`CLIENT_CONFIRM` \| `AUTO_RELEASE`).
+- Adds partial index `ix_shipments_due_auto_release` for due post-inspection auto-releases.
+- Seeds disabled internal actor `system@splitgrid.internal` (`00000000-0000-4000-8000-0000000000ff`, `enabled = FALSE`, `password_hash = '!DISABLED!'`) for deterministic `AUTO_RELEASE` and signed courier webhook audit/idempotency attribution.
+- Runtime grants (`01_runtime_grants.sql`) give `sg_app` `SELECT`/`INSERT` on `shipments` and column-specific `UPDATE` only on `(delivery_status, last_event_id, delivered_at, inspection_expires_at, confirmed_at, release_source)`.
+- `ReconciliationService` (`Q3` and `Q4`) includes `IN_TRANSIT` and `DELIVERED_PENDING_INSPECTION` in held/unsettled checks, prohibits `delivery_proofs` ↔ `shipments` cross-contamination, enforces `AUTO_RELEASE` only after `inspection_expires_at`, and forbids `confirmed_at` on disputed/refunded shipments.
